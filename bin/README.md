@@ -61,16 +61,18 @@ Vault. See the provider environment READMEs and `doc/vault-aws.md`,
 `doc/vault-vsphere.md` for launch inputs and Vault setup.
 
 Before `plan` or `apply`, the wrappers compare each generated `-var-file`
-with the current dib7 catalog and warn when it no longer names the newest
-published entry for its target. dib7 republishes GCP, Azure, OpenStack,
+with the current dib7 catalog and report when it no longer names the
+newest published entry for its target. dib7 republishes GCP, Azure, OpenStack,
 and vSphere images in place under the same name and keeps only the latest
 catalog row, so an older file can name a deleted OpenStack image or label new
 image content with an old version. Regenerate the file before creating or
 replacing instances. Regenerating changes `image_version`, which replaces
-instances deployed from the older version. The warning does not stop the run,
-so deploying an older AWS AMI on purpose still works. Set
-`DIB7_STRICT_CATALOG=1` to make drift, or an unreadable catalog, stop the run
-instead.
+instances deployed from the older version.
+
+For GCP, Azure, OpenStack, and vSphere, drift or an unreadable catalog stops the
+run. For AWS it only warns, because older AMIs stay deployable and deploying one
+on purpose is legitimate. `DIB7_STRICT_CATALOG` overrides this for every
+provider: `1` always stops, `0` only warns.
 
 Use `python3 bin/backup-terraform-state.py DESTINATION` to copy state snapshots
 to a mounted backup disk or secured share outside the repository. See

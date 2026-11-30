@@ -37,7 +37,8 @@ def _ansible_vault_binary() -> str:
 def _read_ansible_vault(provider: str, source_file: Path) -> dict[str, Any]:
     command = [_ansible_vault_binary(), "view"]
     password_file = os.environ.get("VAULT_PASSWORD_FILE")
-    default_password_file = Path.home() / ".ssh" / "dib-vault-pass"
+    # The same default dib7's edit-vault.sh uses.
+    default_password_file = Path.home() / ".dib-vault-pass"
     if password_file:
         password_path = Path(password_file).expanduser()
         if not password_path.is_file():
@@ -120,9 +121,10 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
             env=os.environ.copy(),
         )
     except subprocess.CalledProcessError as exc:
-        raise SyncError(
-            f"Vault could not write {mount}/{path} (exit status {exc.returncode})"
-        ) from exc
+        # Vault's error text names the cause (permission, mount, sealed) and
+        # never echoes the request body, so it is safe to show.
+        detail = (exc.stderr or "").strip() or f"exit status {exc.returncode}"
+        raise SyncError(f"Vault could not write {mount}/{path}: {detail}") from exc
 
     print(f"Mirrored {provider} Ansible Vault ({entry_count} {entry_kind} entry/entries) to {mount}/{path}")
     return 0

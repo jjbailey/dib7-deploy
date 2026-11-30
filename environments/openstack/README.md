@@ -41,3 +41,13 @@ ignored by Git. Keep it local and back it up to a secured location outside the
 repository.
 See [`doc/state-management.md`](../../doc/state-management.md) for named
 workspaces and external state backups.
+
+## Updating to a new image
+
+The instance's `image_id` cannot change in place, so applying tfvars
+regenerated for a newer image **destroys the running instance and creates a
+new one**. Plan first and check for `must be replaced`.
+
+A stale tfvars file stops `plan` and `apply`, because dib7 republishes
+this provider's images in place. Set `DIB7_STRICT_CATALOG=0` to continue
+anyway.

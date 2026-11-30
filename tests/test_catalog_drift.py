@@ -41,6 +41,10 @@ def image(**overrides: object) -> dict[str, object]:
 
 class CatalogDriftTests(unittest.TestCase):
     def setUp(self) -> None:
+        # Warn-only, so each test sees the message; strictness is tested below.
+        environment = patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "0"})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.tfvars = self.root / "image.tfvars"
@@ -49,13 +53,19 @@ class CatalogDriftTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def warnings(self, catalog_rows: list[dict[str, object]], args: list[str] | None = None) -> str:
+    def warnings(
+        self,
+        catalog_rows: list[dict[str, object]],
+        args: list[str] | None = None,
+        provider: str = "openstack",
+    ) -> str:
+        """Run the check and return its warnings; tests pick strictness explicitly."""
         catalog = self.root / "catalog.json"
         catalog.write_text(json.dumps({"schema_version": 1, "images": catalog_rows}), encoding="utf-8")
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             terraform_runner.report_stale_tfvars(
-                "openstack",
+                provider,
                 self.root,
                 args if args is not None else ["plan", "-var-file=image.tfvars"],
                 catalog,
@@ -103,6 +113,21 @@ class CatalogDriftTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.warnings([image(version="1790514002")])
             self.assertEqual(self.warnings([image()]), "")
+
+    def test_in_place_providers_stop_on_drift_by_default(self) -> None:
+        stale = [image(version="1790514002")]
+        with patch.dict(os.environ, {}, clear=True):
+            for provider in ("azure", "gcp", "openstack", "vsphere"):
+                with self.subTest(provider), self.assertRaises(SystemExit):
+                    self.warnings([dict(row, provider=provider) for row in stale], provider=provider)
+
+    def test_aws_only_warns_by_default(self) -> None:
+        stale = [image(provider="aws", version="1790514002")]
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIn("1790514002", self.warnings(stale, provider="aws"))
+
+    def test_strict_mode_off_only_warns(self) -> None:
+        self.assertIn("1790514002", self.warnings([image(version="1790514002")]))
 
     def test_strict_mode_stops_on_unreadable_catalog(self) -> None:
         with patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "1"}):

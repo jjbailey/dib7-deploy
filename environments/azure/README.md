@@ -47,3 +47,14 @@ ignored by Git; keep it local and back it up to a secured location outside the
 repository.
 See [`doc/state-management.md`](../../doc/state-management.md) for named
 workspaces and external state backups.
+
+## Updating to a new image
+
+The VM is tied to the catalog version through `replace_triggered_by`, so
+applying tfvars regenerated for a newer version **destroys the running VM and
+creates a new one**, even though the managed image ID stays the same. Plan
+first and check for `must be replaced`.
+
+A stale tfvars file stops `plan` and `apply`, because dib7 republishes
+this provider's images in place. Set `DIB7_STRICT_CATALOG=0` to continue
+anyway.

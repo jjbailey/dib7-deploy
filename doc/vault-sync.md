@@ -60,8 +60,9 @@ in again; the wrappers do not fall back to another token.
 The `DIB7_VAULT_*` settings below configure KV mount and secret paths; they do
 not configure the Vault server address or authentication.
 
-The command uses `ansible-vault view`, following `VAULT_PASSWORD_FILE` or
-`~/.ssh/dib-vault-pass` when available and prompting otherwise. It validates
+The command uses `ansible-vault view`, following `VAULT_PASSWORD_FILE`, then
+`~/.dib-vault-pass` (the file dib7's vault helpers use), and prompting
+when neither exists. It validates
 the decrypted YAML, then streams it to the Vault CLI over stdin. It does not
 print credential values or write decrypted data to a temporary file. Use
 `--dry-run` to decrypt and validate without writing. The Azure vault must

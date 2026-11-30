@@ -333,6 +333,16 @@ def generate(provider: str, artifact_type: str, description: str, argv: list[str
             scope_selectors=scope_selectors,
         )
         output = args.output or _default_output(provider, image)
+        if args.output is None:
+            # Default names leave out the region, so the same image in two
+            # regions maps to one path. Never replace one region's file with
+            # the other's.
+            existing = read_generated_tfvars(output)
+            if existing is not None and existing.get("image_region") != image.get("region"):
+                raise CatalogError(
+                    f"{output} already holds region {existing.get('image_region')}; "
+                    f"pass --output to write region {image.get('region')} elsewhere"
+                )
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(_render_tfvars(image), encoding="utf-8")
     except (CatalogError, OSError, KeyError, TypeError) as exc:

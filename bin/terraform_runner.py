@@ -131,6 +131,19 @@ def normalize_terraform_args(args: list[str]) -> list[str]:
     return args[1:] if args and args[0] == "--" else args
 
 CATALOG_CHECK_COMMANDS = frozenset({"plan", "apply"})
+# dib7 republishes these providers' images in place, so a stale tfvars file
+# names a deleted image or labels new content with an old version. AWS keeps
+# every AMI, so deploying an older one on purpose stays a warning.
+STRICT_CATALOG_PROVIDERS = frozenset({"azure", "gcp", "openstack", "vsphere"})
+
+def strict_catalog(provider: str) -> bool:
+    """DIB7_STRICT_CATALOG=1 or 0 forces strict or warn-only; unset depends on the provider."""
+    value = os.environ.get("DIB7_STRICT_CATALOG", "").strip().lower()
+    if value in {"1", "true", "yes"}:
+        return True
+    if value in {"0", "false", "no"}:
+        return False
+    return provider in STRICT_CATALOG_PROVIDERS
 
 def _var_files(terraform_args: list[str], root: Path) -> list[Path]:
     """Return -var-file paths as Terraform resolves them from the provider root."""
@@ -157,12 +170,12 @@ def report_stale_tfvars(
 
     dib7 republishes GCP, Azure, OpenStack, and vSphere images in place and
     keeps only the latest catalog row, so an older tfvars file can name a
-    deleted image or label current content with an old version. By default
-    this only warns, so deploying an older AWS AMI on purpose is still
-    allowed; DIB7_STRICT_CATALOG=1 makes drift (or an unreadable catalog)
-    stop the run.
+    deleted image or label current content with an old version. For those
+    providers drift (or an unreadable catalog) stops the run; for AWS it only
+    warns, so deploying an older AMI on purpose is still allowed. See
+    strict_catalog for the DIB7_STRICT_CATALOG override.
     """
-    strict = os.environ.get("DIB7_STRICT_CATALOG", "").strip().lower() in {"1", "true", "yes"}
+    strict = strict_catalog(provider)
     if not terraform_args or terraform_args[0] not in CATALOG_CHECK_COMMANDS:
         return
     generated = [
@@ -176,7 +189,10 @@ def report_stale_tfvars(
         images = _read_catalog(catalog)
     except CatalogError as exc:
         if strict:
-            raise SystemExit(f"Error: cannot compare tfvars with the image catalog: {exc}") from exc
+            raise SystemExit(
+                f"Error: cannot compare tfvars with the image catalog: {exc}; "
+                "set DIB7_STRICT_CATALOG=0 to continue anyway"
+            ) from exc
         print(f"Warning: cannot compare tfvars with the image catalog: {exc}", file=sys.stderr)
         return
     stale = False
@@ -186,7 +202,10 @@ def report_stale_tfvars(
             stale = True
             print(f"Warning: {path.name}: {drift}", file=sys.stderr)
     if stale and strict:
-        raise SystemExit("Error: DIB7_STRICT_CATALOG is set; regenerate the tfvars before continuing")
+        raise SystemExit(
+            "Error: regenerate the tfvars before continuing, or set "
+            "DIB7_STRICT_CATALOG=0 to continue anyway"
+        )
 
 def run_terraform(
     terraform_bin: str,

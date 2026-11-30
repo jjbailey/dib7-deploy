@@ -259,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--duration-seconds",
         type=int,
-        default=int(os.environ.get("DIB7_AWS_SESSION_DURATION_SECONDS", "3600")),
+        default=os.environ.get("DIB7_AWS_SESSION_DURATION_SECONDS", "3600"),
         help="STS credential lifetime in seconds (default: 3600)",
     )
     parser.add_argument(

@@ -91,7 +91,18 @@ truth. See [`doc/vault-sync.md`](doc/vault-sync.md),
 
 ## Checks
 
-Run the catalog and Vault-runner unit tests with:
+Run the local gate before committing:
+
+```bash
+tests/validate.sh
+```
+
+It runs the unit tests, `bash -n` on the shell scripts, `terraform fmt -check`,
+and `terraform validate` on a scratch copy of each provider root. It needs no
+cloud or Vault access. The first run downloads the providers pinned in each
+`.terraform.lock.hcl` into `~/.cache/dib7-deploy/terraform-plugins`; set
+`SKIP_TERRAFORM_VALIDATE=1` when there is no network. To run only the unit
+tests:
 
 ```bash
 python3 -m unittest discover -s tests -v
