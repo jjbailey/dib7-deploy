@@ -24,8 +24,12 @@ python3 bin/generate-openstack-tfvars.py ubuntu26041-base --region US-WEST-OR-1 
 python3 bin/generate-vsphere-tfvars.py ubuntu26041-base --scope vcenter=legacy --scope content_library=Content_Library
 ```
 
-The default catalog is `../dib7/catalogs/image-catalog.json`, resolved
-relative to this repository. Pass `--catalog PATH` when consuming another
+The default catalog is the one dib7 publishes:
+`$DIB7_CATALOG_DIR/image-catalog.json` when that is set, else
+`$ARTIFACT_ROOT/catalogs/image-catalog.json` (default `/work/dib7`), else
+`../dib7/catalogs/image-catalog.json` until the catalog has been moved out
+of the checkout. `bin/dib7_paths.py` holds this rule, the same one dib7
+uses. Pass `--catalog PATH` when consuming another
 catalog snapshot. Use `--output PATH` to choose a different destination. By
 default the output filename includes the selected project and non-location
 scope, but omits region and zone for a consistent naming convention across
@@ -43,7 +47,8 @@ OpenStack defaults the Nova key pair name to the catalog SSH username unless
 `key_pair` is set explicitly.
 
 The canonical provider settings and credentials remain in the encrypted
-`dib7/vaults/` files. Mirror those files into HashiCorp Vault after
+files in dib7's vault directory (`$ARTIFACT_ROOT/vaults`, or the
+dib7 checkout's `vaults/` until they are moved). Mirror those files into HashiCorp Vault after
 updating them with `bin/sync-ansible-vault-to-hashicorp.py`; see
 `doc/vault-sync.md`.
 

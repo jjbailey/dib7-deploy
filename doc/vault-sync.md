@@ -1,6 +1,10 @@
 # Keep HashiCorp Vault in sync with Ansible Vault
 
-`dib7` owns the provider settings and credentials in its encrypted files:
+`dib7` owns the provider settings and credentials in its encrypted files.
+They live in dib7's vault directory: `$DIB7_VAULT_DIR` when set, else
+`$ARTIFACT_ROOT/vaults` (default `/work/dib7/vaults`), else the `vaults/`
+directory of the sibling `dib7` checkout until they are moved. The paths
+below name them by that older checkout location:
 
 - `dib7/vaults/aws.yml`
 - `dib7/vaults/azure.yml`
@@ -101,7 +105,7 @@ matches a project key, project name, or project ID using `--target-project` or
 Otherwise one `openstack_projects` entry is selected automatically.
 
 Other options: `--source-file` syncs a file other than
-`dib7/vaults/<provider>.yml`, and `--vault-bin` names the HashiCorp Vault
+`<provider>.yml` in that vault directory, and `--vault-bin` names the HashiCorp Vault
 CLI executable. The script looks for `ansible-vault` in `$DIB7_VENV_BIN`
 (default `~/.dib7/bin`) before searching `PATH`.
 

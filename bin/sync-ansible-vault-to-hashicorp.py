@@ -17,8 +17,8 @@ from typing import Any
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-SOURCE_REPO = REPO_ROOT.parent / "dib7"
+from dib7_paths import default_vault_path
+
 DEFAULT_KV_MOUNT = "secret"
 
 class SyncError(Exception):
@@ -138,7 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--source-file",
-        help="Ansible Vault YAML file (defaults to dib7/vaults/<provider>.yml)",
+        help="Ansible Vault YAML file (default: <provider>.yml in dib7's vault "
+             "directory, $ARTIFACT_ROOT/vaults or the dib7 checkout's vaults/)",
     )
     parser.add_argument(
         "--kv-mount",
@@ -156,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         help="decrypt and validate the source without writing to HashiCorp Vault",
     )
     args = parser.parse_args(argv)
-    args.source_file = args.source_file or str(SOURCE_REPO / "vaults" / f"{args.provider}.yml")
+    args.source_file = args.source_file or str(default_vault_path(args.provider))
     provider_secret_path = os.environ.get(f"DIB7_VAULT_{args.provider.upper()}_SECRET_PATH")
     args.secret_path = args.secret_path or provider_secret_path or f"dib7-deploy/{args.provider}"
 

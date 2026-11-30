@@ -13,8 +13,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from dib7_paths import default_catalog_path
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CATALOG = REPO_ROOT.parent / "dib7" / "catalogs" / "image-catalog.json"
+DEFAULT_CATALOG = default_catalog_path()
 LOGICAL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 EPOCH_VERSION_RE = re.compile(r"^[0-9]+$")
 GENERATED_HEADER = "# Generated from the dib7 image catalog. Do not edit by hand."

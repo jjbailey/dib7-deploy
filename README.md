@@ -25,8 +25,10 @@ an instance in the corresponding environment.
 
 - The HashiCorp `vault` CLI, configured as described in
   [`doc/vault-sync.md`](doc/vault-sync.md), and `ansible-vault` for syncing.
-- A sibling `dib7` checkout, which supplies the image catalog and the
-  encrypted provider vaults.
+- A sibling `dib7` checkout. Its image catalog and encrypted provider
+  vaults are read from dib7's `ARTIFACT_ROOT` (default `/work/dib7`), or
+  from the checkout itself until they have been moved; see
+  [`bin/README.md`](bin/README.md).
 
 ## Repository layout
 
