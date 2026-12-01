@@ -46,12 +46,20 @@ class Dib7PathTests(unittest.TestCase):
                          (self.root / "vaults", self.root / "catalogs" / "image-catalog.json"))
 
     def test_missing_artifact_root_falls_back_to_sibling_checkout(self) -> None:
-        source = dib7_paths.SOURCE_REPO
-        vaults = source / "vaults"
-        catalog = source / "catalogs" / "image-catalog.json"
-        self.assertEqual(paths({"ARTIFACT_ROOT": str(self.root)}), (
-            vaults if vaults.is_dir() else self.root / "vaults",
-            catalog if catalog.is_file() else self.root / "catalogs" / "image-catalog.json"))
+        source = self.root / "legacy"
+        populate(source)
+        artifact_root = self.root / "artifacts"
+        env = {"ARTIFACT_ROOT": str(artifact_root)}
+        with patch.object(dib7_paths, "SOURCE_REPO", source):
+            self.assertEqual(paths(env), (
+                artifact_root / "vaults", source / "catalogs" / "image-catalog.json",
+            ))
+            (source / "vaults" / "aws.yml").touch()
+            self.assertEqual(paths(env), (
+                source / "vaults", source / "catalogs" / "image-catalog.json",
+            ))
+            (artifact_root / "vaults").mkdir(parents=True)
+            self.assertEqual(paths(env)[0], artifact_root / "vaults")
 
     def test_own_variable_wins(self) -> None:
         populate(self.root)

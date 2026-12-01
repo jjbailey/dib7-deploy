@@ -99,10 +99,24 @@ tests/validate.sh
 
 It runs the unit tests, `bash -n` on the shell scripts, `terraform fmt -check`,
 and `terraform validate` on a scratch copy of each provider root. It needs no
-cloud or Vault access. The first run downloads the providers pinned in each
-`.terraform.lock.hcl` into `~/.cache/dib7-deploy/terraform-plugins`; set
-`SKIP_TERRAFORM_VALIDATE=1` when there is no network. To run only the unit
-tests:
+cloud or Vault access. With Terraform's default installer, each scratch init
+contacts the registry and reuses packages in
+`~/.cache/dib7-deploy/terraform-plugins`. To validate offline, point
+`TF_CLI_CONFIG_FILE` at a Terraform CLI config that uses a populated
+filesystem mirror. The existing warm cache can serve as the mirror if it
+contains every locked provider for your platform:
+
+```hcl
+provider_installation {
+  filesystem_mirror {
+    path = "/absolute/path/to/populated/provider-mirror"
+  }
+}
+```
+
+Set `TF_PLUGIN_CACHE_DIR` to a separate directory if the mirror uses the
+default cache path. Set `SKIP_TERRAFORM_VALIDATE=1` to run the other checks
+without initializing Terraform. To run only the unit tests, use:
 
 ```bash
 python3 -m unittest discover -s tests -v

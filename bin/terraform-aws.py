@@ -271,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     terraform_args = terraform_args_or_error(parser, args.terraform_args, "aws")
-    report_stale_tfvars("aws", AWS_ROOT, terraform_args)
+    report_stale_tfvars("aws", AWS_ROOT, terraform_args, terraform_bin=args.terraform_bin)
 
     command = terraform_args[0]
     credentials: dict[str, str] | None = None

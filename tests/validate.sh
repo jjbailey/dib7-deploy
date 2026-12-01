@@ -12,8 +12,9 @@
 #
 # validate downloads the providers pinned in each .terraform.lock.hcl on first
 # use. They are cached in $TF_PLUGIN_CACHE_DIR (default
-# ~/.cache/dib7-deploy/terraform-plugins), so later runs work offline. Set
-# SKIP_TERRAFORM_VALIDATE=1 to skip that step, for example with no network.
+# ~/.cache/dib7-deploy/terraform-plugins). Offline init requires a filesystem
+# mirror configured via TF_CLI_CONFIG_FILE, as shown in README.md. Set
+# SKIP_TERRAFORM_VALIDATE=1 to skip init and validate when no mirror is available.
 # PYTHON_BIN and TERRAFORM_BIN choose the interpreters (default python3 and
 # terraform).
 
@@ -72,7 +73,7 @@ elif command -v "$terraform_bin" > /dev/null 2>&1 ; then
         if ! "$terraform_bin" -chdir="$scratch/$name" init -backend=false -input=false \
                 -lockfile=readonly -no-color > "$scratch/$name.init.log" 2>&1 ; then
             tail -n 5 -- "$scratch/$name.init.log" >&2
-            fail "$name: terraform init (stale lock file, or no network on first run)"
+            fail "$name: terraform init (check the lock file, registry access, or configured mirror)"
         elif "$terraform_bin" -chdir="$scratch/$name" validate -no-color > "$scratch/$name.log" 2>&1 ; then
             echo "  ok   $name"
         else

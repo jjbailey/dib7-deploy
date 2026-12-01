@@ -34,8 +34,9 @@ catalog snapshot. Use `--output PATH` to choose a different destination. By
 default the output filename includes the selected project and non-location
 scope, but omits region and zone for a consistent naming convention across
 providers. All non-location scope values use the same `key-value` filename
-format, including vSphere's vCenter and content-library scope. Use `--output`
-to keep separate files for regional variants.
+format, including vSphere's vCenter and content-library scope. If the default
+file already describes a different target or its target is unreadable, use
+`--output` to choose a destination.
 
 All generators emit the same catalog-derived variable names: `image_logical_name`,
 `image_artifact_id`, `image_artifact_type`, `image_version`,
@@ -60,9 +61,12 @@ Vault. See the provider environment READMEs and `doc/vault-aws.md`,
 `doc/vault-azure.md`, `doc/vault-gcp.md`, `doc/vault-openstack.md`, and
 `doc/vault-vsphere.md` for launch inputs and Vault setup.
 
-Before `plan` or `apply`, the wrappers compare each generated `-var-file`
-with the current dib7 catalog and report when it no longer names the
-newest published entry for its target. dib7 republishes GCP, Azure, OpenStack,
+Before `plan` or `apply`, the wrappers compare generated tfvars files with the
+current dib7 catalog. This covers `-var-file` on the command line or in
+`TF_CLI_ARGS` or `TF_CLI_ARGS_<command>`, and generated `terraform.tfvars`
+and `*.auto.tfvars` files. For `apply PLAN`, the wrapper checks the image
+variables recorded in the saved plan. For a fresh plan, use generated tfvars
+for all image inputs to keep them covered by the check. dib7 republishes GCP, Azure, OpenStack,
 and vSphere images in place under the same name and keeps only the latest
 catalog row, so an older file can name a deleted OpenStack image or label new
 image content with an old version. Regenerate the file before creating or
@@ -70,7 +74,9 @@ replacing instances. Regenerating changes `image_version`, which replaces
 instances deployed from the older version.
 
 For GCP, Azure, OpenStack, and vSphere, drift or an unreadable catalog stops the
-run. For AWS it only warns, because older AMIs stay deployable and deploying one
+run, as does a saved plan whose image inputs cannot be read. Regenerate and
+save a new plan if the saved plan is stale. For AWS these checks only warn,
+because older AMIs stay deployable and deploying one
 on purpose is legitimate. `DIB7_STRICT_CATALOG` overrides this for every
 provider: `1` always stops, `0` only warns.
 

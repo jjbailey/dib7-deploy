@@ -171,5 +171,40 @@ class CatalogSelectionTests(unittest.TestCase):
                 self.assertEqual(run("us-east-1"), 1)
             self.assertIn('"ami-1234abcd"', output.read_text(encoding="utf-8"))
 
+    def test_default_output_protects_other_scopes_and_unreadable_targets(self) -> None:
+        first = image(scope={"content_library": "Base Images"})
+        second = image(scope={"content_library": "Base-Images"}, artifact_id="ami-other")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({"schema_version": 1, "images": [first, second]}))
+
+            def run(library: str, *extra: str) -> int:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    return catalog_tfvars.generate(
+                        "aws", "ami", "test",
+                        ["ubuntu26041-base", "--catalog", str(catalog),
+                         "--scope", f"content_library={library}", *extra],
+                    )
+
+            with patch.object(catalog_tfvars, "REPO_ROOT", root):
+                output = catalog_tfvars._default_output("aws", first)
+                self.assertEqual(output, catalog_tfvars._default_output("aws", second))
+                self.assertEqual(run("Base Images"), 0)
+                self.assertEqual(run("Base-Images"), 1)
+                self.assertEqual(output.read_text(), catalog_tfvars._render_tfvars(first))
+
+                for unreadable in ('image_region = "us-west-2"\n',
+                                   catalog_tfvars._render_tfvars(first).replace(
+                                       '{ "content_library" = "Base Images" }', "{ INVALID }")):
+                    with self.subTest(unreadable=unreadable):
+                        output.write_text(unreadable)
+                        self.assertEqual(run("Base Images"), 1)
+                        self.assertEqual(output.read_text(), unreadable)
+
+                alternate = root / "second.tfvars"
+                self.assertEqual(run("Base-Images", "--output", str(alternate)), 0)
+                self.assertEqual(alternate.read_text(), catalog_tfvars._render_tfvars(second))
+
 if __name__ == "__main__":
     unittest.main()

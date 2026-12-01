@@ -20,6 +20,14 @@ import yaml
 from dib7_paths import default_vault_path
 
 DEFAULT_KV_MOUNT = "secret"
+VAULT_WRITE_ERRORS = {
+    "400": "Vault rejected the request",
+    "401": "Vault authentication required",
+    "403": "permission denied",
+    "404": "Vault mount or path was not found",
+    "429": "Vault rate limit reached",
+    "503": "Vault is unavailable",
+}
 
 class SyncError(Exception):
     """An actionable synchronization error that does not expose secret data."""
@@ -121,10 +129,15 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
             env=os.environ.copy(),
         )
     except subprocess.CalledProcessError as exc:
-        # Vault's error text names the cause (permission, mount, sealed) and
-        # never echoes the request body, so it is safe to show.
-        detail = (exc.stderr or "").strip() or f"exit status {exc.returncode}"
-        raise SyncError(f"Vault could not write {mount}/{path}: {detail}") from exc
+        # The API error body can contain submitted values. Read only the
+        # allowlisted HTTP status from the CLI's response header.
+        header = (exc.stderr or "").partition("Errors:")[0]
+        status = next((line.removeprefix("Code: ").strip().removesuffix(".") for line in header.splitlines()
+                       if line.startswith("Code: ")), "")
+        detail = f"exit status {exc.returncode}"
+        if summary := VAULT_WRITE_ERRORS.get(status):
+            detail += f", HTTP {status} ({summary})"
+        raise SyncError(f"Vault could not write {mount}/{path}: {detail}") from None
 
     print(f"Mirrored {provider} Ansible Vault ({entry_count} {entry_kind} entry/entries) to {mount}/{path}")
     return 0

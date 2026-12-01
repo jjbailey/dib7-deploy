@@ -9,8 +9,8 @@ this repo reads the same files dib7 writes. A directory's own variable
 wins (DIB7_CATALOG_DIR, DIB7_VAULT_DIR). Otherwise the ARTIFACT_ROOT location
 (default /work/dib7) is used when it exists, then the location inside the
 sibling dib7 checkout when that exists, and the ARTIFACT_ROOT location
-again when neither does. The vault check is on the directory; the catalog
-check is on the file, so an empty catalogs/ directory is not taken for one.
+again when neither does. A legacy vault directory must contain a YAML vault.
+The catalog check is on the file, so an empty catalogs/ is skipped.
 tests/test_dib7_paths.py checks the two copies agree.
 """
 
@@ -37,7 +37,11 @@ def default_vault_dir() -> Path:
     override = os.environ.get("DIB7_VAULT_DIR")
     if override:
         return Path(override).expanduser()
-    return _first_existing(Path.is_dir, artifact_root() / "vaults", SOURCE_REPO / "vaults")
+    preferred = artifact_root() / "vaults"
+    legacy = SOURCE_REPO / "vaults"
+    if not preferred.is_dir() and any(path.is_file() for path in legacy.glob("*.yml")):
+        return legacy
+    return preferred
 
 def default_vault_path(provider: str) -> Path:
     return default_vault_dir() / f"{provider}.yml"

@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     terraform_args = terraform_args_or_error(parser, args.terraform_args, "openstack")
-    report_stale_tfvars("openstack", OPENSTACK_ROOT, terraform_args)
+    report_stale_tfvars("openstack", OPENSTACK_ROOT, terraform_args, terraform_bin=args.terraform_bin)
 
     credentials = None
     project_name = None

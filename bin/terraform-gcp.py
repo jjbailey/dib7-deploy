@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     terraform_args = terraform_args_or_error(parser, args.terraform_args, "gcp")
-    report_stale_tfvars("gcp", GCP_ROOT, terraform_args)
+    report_stale_tfvars("gcp", GCP_ROOT, terraform_args, terraform_bin=args.terraform_bin)
 
     credentials_json = None
     project_id = None

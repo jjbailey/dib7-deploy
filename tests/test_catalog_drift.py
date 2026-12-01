@@ -9,11 +9,13 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
-import os
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
@@ -42,7 +44,7 @@ def image(**overrides: object) -> dict[str, object]:
 class CatalogDriftTests(unittest.TestCase):
     def setUp(self) -> None:
         # Warn-only, so each test sees the message; strictness is tested below.
-        environment = patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "0"})
+        environment = patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "0"}, clear=True)
         environment.start()
         self.addCleanup(environment.stop)
         self.tmp = tempfile.TemporaryDirectory()
@@ -107,6 +109,53 @@ class CatalogDriftTests(unittest.TestCase):
     def test_separate_var_file_argument_is_resolved_from_the_root(self) -> None:
         output = self.warnings([image(version="1790514002")], ["apply", "-var-file", "image.tfvars"])
         self.assertIn("1790514002", output)
+
+    def test_terraform_environment_var_files_are_checked_in_strict_mode(self) -> None:
+        self.tfvars.rename(self.root / "image with spaces.tfvars")
+        for name in ("TF_CLI_ARGS", "TF_CLI_ARGS_plan"):
+            with self.subTest(name=name), patch.dict(os.environ, {
+                "DIB7_STRICT_CATALOG": "1",
+                name: '-var-file "image with spaces.tfvars"',
+            }):
+                self.assertEqual(self.warnings([image()], ["plan"]), "")
+                with self.assertRaisesRegex(SystemExit, "regenerate the tfvars"):
+                    self.warnings([image(version="1790514002")], ["plan"])
+
+    def test_generated_auto_tfvars_is_checked(self) -> None:
+        self.tfvars.rename(self.root / "image.auto.tfvars")
+        self.assertIn("1790514002", self.warnings([image(version="1790514002")], ["plan"]))
+
+    def test_saved_plan_image_is_checked(self) -> None:
+        values = catalog_tfvars.read_generated_tfvars(self.tfvars)
+        assert values is not None
+        result = SimpleNamespace(stdout=json.dumps({
+            "variables": {key: {"value": value} for key, value in values.items()},
+        }))
+        with patch.dict(os.environ, {
+            "DIB7_STRICT_CATALOG": "1", "TF_CLI_ARGS": "-input=false",
+            "TF_CLI_ARGS_show": "ignored.tfplan", "TF_LOG_PATH": "sensitive.log",
+            "VAULT_TOKEN": "sample-token",
+        }), patch.object(terraform_runner.subprocess, "run", return_value=result) as show:
+            args = ["apply", "-lock-timeout", "10s", "--", "saved plan"]
+            self.assertEqual(self.warnings([image()], args), "")
+            with self.assertRaisesRegex(SystemExit, "create a new saved plan"):
+                self.warnings([image(version="1790514002")], args)
+            self.assertEqual(show.call_args.args[0], [
+                "terraform", f"-chdir={self.root}", "show", "-json", "--", "saved plan",
+            ])
+            env = show.call_args.kwargs["env"]
+            self.assertTrue({"TF_CLI_ARGS", "TF_CLI_ARGS_show", "TF_LOG_PATH", "VAULT_TOKEN"}.isdisjoint(env))
+
+    def test_saved_plan_read_error_uses_strict_setting_without_logging_details(self) -> None:
+        error = subprocess.CalledProcessError(1, "terraform", stderr="secret plan diagnostic")
+        with patch.object(terraform_runner.subprocess, "run", side_effect=error):
+            args = ["apply", "fixture.tfplan"]
+            warning = self.warnings([image()], args)
+            self.assertIn("cannot read catalog image inputs", warning)
+            self.assertNotIn("secret plan diagnostic", warning)
+            with patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "1"}):
+                with self.assertRaisesRegex(SystemExit, "cannot read catalog image inputs"):
+                    self.warnings([image()], args)
 
     def test_strict_mode_stops_on_drift(self) -> None:
         with patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "1"}):
