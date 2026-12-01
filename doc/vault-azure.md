@@ -4,8 +4,8 @@ The Azure Terraform wrapper selects a project entry from HashiCorp Vault KV v2
 and supplies its service principal to the `azurerm` provider through the
 Terraform process environment (`ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`,
 `ARM_CLIENT_ID`, and `ARM_CLIENT_SECRET`). HashiCorp Vault mirrors
-`dib7/vaults/azure.yml`; that Ansible Vault file is the source of truth.
-See [`vault-sync.md`](vault-sync.md) for the sync command. The secret is not
+`azure.yml` from dib7's vault directory. See the [Vault sync guide](vault-sync.md)
+for the source location and command. The secret is not
 written to tfvars, a temporary file, a Terraform data resource, or Terraform
 state. The wrapper also removes Vault and OpenBao tokens and alternate
 `azurerm` credential sources (client certificates, OIDC tokens) from
@@ -18,7 +18,7 @@ so a logged-in `az` session or a managed identity is never used instead.
 - `VAULT_ADDR` and a non-root `VAULT_TOKEN` that can read the selected KV v2
   path. The Vault CLI may also obtain a token from its configured token helper.
 - The `vault` CLI, Terraform, and Python 3.
-- An `azure_projects` entry in `dib7/vaults/azure.yml` with `tenant_id`,
+- An `azure_projects` entry in the encrypted `azure.yml` with `tenant_id`,
   `subscription_id`, `client_id`, and `client_secret`. The entry's
   `resource_group` is Terraform's default deployment resource group. The sync
   command mirrors this data into KV v2. dib7's own import fields

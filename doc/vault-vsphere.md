@@ -4,8 +4,8 @@ The vSphere runner reads HashiCorp Vault KV v2 and passes the selected
 credentials to the Terraform provider through `VSPHERE_*` environment
 variables. With no explicit selector, flat legacy credentials take precedence
 when present, matching dib7; otherwise a single `vsphere_projects` entry
-is selected automatically. `dib7/vaults/vsphere.yml` is the
-source of truth; see [`vault-sync.md`](vault-sync.md) for how to mirror it.
+is selected automatically. HashiCorp Vault mirrors `vsphere.yml` from
+[dib7's vault directory](vault-sync.md).
 The vCenter password is not placed in tfvars or Terraform state.
 
 dib7 imports the OVA into a content library item named after the image,

@@ -35,7 +35,7 @@ and plan/apply commands.
 Run plans and applies with [`bin/terraform-vsphere.py`](../../bin/terraform-vsphere.py).
 The wrapper selects vCenter credentials from HashiCorp Vault and passes them
 to the provider through its process environment. HashiCorp Vault mirrors
-`dib7/vaults/vsphere.yml`; that Ansible Vault file is the source of truth.
+`vsphere.yml` from [dib7's vault directory](../../doc/vault-sync.md).
 See [`doc/vault-vsphere.md`](../../doc/vault-vsphere.md) for Vault setup,
 catalog generation, and a launch example.
 
@@ -54,6 +54,6 @@ applying tfvars regenerated for a newer version **destroys the running VM and
 clones a new one from the template**. Plan first and check for
 `must be replaced`.
 
-A stale tfvars file stops `plan` and `apply`, because dib7 republishes
-this provider's images in place. Set `DIB7_STRICT_CATALOG=0` to continue
-anyway.
+The wrapper stops when generated image tfvars or a saved plan are stale.
+Regenerate the tfvars and create a new plan. See the shared
+[catalog checks](../../bin/README.md#catalog-checks) for inputs and overrides.

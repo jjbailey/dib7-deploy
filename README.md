@@ -25,10 +25,10 @@ an instance in the corresponding environment.
 
 - The HashiCorp `vault` CLI, configured as described in
   [`doc/vault-sync.md`](doc/vault-sync.md), and `ansible-vault` for syncing.
-- A sibling `dib7` checkout. Its image catalog and encrypted provider
-  vaults are read from dib7's `ARTIFACT_ROOT` (default `/work/dib7`), or
-  from the checkout itself until they have been moved; see
-  [`bin/README.md`](bin/README.md).
+- A published image catalog from `dib7` and access to its encrypted
+  provider vaults if you run the sync command. Both default to locations under
+  `ARTIFACT_ROOT` (`/work/dib7`). See the
+  [catalog lookup order](bin/README.md) and [Vault source lookup order](doc/vault-sync.md).
 
 ## Repository layout
 
@@ -52,7 +52,8 @@ state backed up separately; state can contain sensitive resource attributes.
 
 ## Browse and deploy a published image
 
-From the repository root, list all published catalog entries:
+From the repository root, use the listing tool in a sibling `dib7`
+checkout to list all published catalog entries.
 
 ```bash
 python3 ../dib7/bin/list-image-catalog.py
@@ -114,22 +115,13 @@ provider_installation {
 }
 ```
 
-Set `TF_PLUGIN_CACHE_DIR` to a separate directory if the mirror uses the
-default cache path. Set `SKIP_TERRAFORM_VALIDATE=1` to run the other checks
-without initializing Terraform. To run only the unit tests, use:
+If the mirror uses the default cache path, create a separate directory and
+point `TF_PLUGIN_CACHE_DIR` at it. Set `SKIP_TERRAFORM_VALIDATE=1` to run
+the other checks without initializing Terraform. Run the unit tests on their
+own with the following command.
 
 ```bash
 python3 -m unittest discover -s tests -v
-```
-
-This repository currently has no tracked CI pipeline; run the unit tests and
-Terraform checks locally before committing. `validate` needs each root's
-`.terraform/` from a prior `init` (`terraform -chdir=environments/<provider>
-init -backend=false` is enough) but no credentials:
-
-```bash
-terraform fmt -check -recursive environments/
-for root in environments/*/ ; do terraform -chdir="$root" validate ; done
 ```
 
 See [`doc/state-management.md`](doc/state-management.md) for separate

@@ -50,6 +50,6 @@ applying tfvars regenerated for a newer version **destroys the running
 instance and creates a new one**, even though the image self-link stays the
 same. Plan first and check for `must be replaced`.
 
-A stale tfvars file stops `plan` and `apply`, because dib7 republishes
-this provider's images in place. Set `DIB7_STRICT_CATALOG=0` to continue
-anyway.
+The wrapper stops when generated image tfvars or a saved plan are stale.
+Regenerate the tfvars and create a new plan. See the shared
+[catalog checks](../../bin/README.md#catalog-checks) for inputs and overrides.
