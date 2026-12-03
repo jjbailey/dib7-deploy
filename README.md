@@ -25,8 +25,10 @@ an instance in the corresponding environment.
 
 - The HashiCorp `vault` CLI, configured as described in
   [`doc/vault-sync.md`](doc/vault-sync.md), and `ansible-vault` for syncing.
-- A sibling `dib7` checkout, which supplies the image catalog and the
-  encrypted provider vaults.
+- A published image catalog from `dib7` and access to its encrypted
+  provider vaults if you run the sync command. Both default to locations under
+  `ARTIFACT_ROOT` (`/work/dib7`). See the
+  [catalog lookup order](bin/README.md) and [Vault source lookup order](doc/vault-sync.md).
 
 ## Repository layout
 
@@ -50,7 +52,8 @@ state backed up separately; state can contain sensitive resource attributes.
 
 ## Browse and deploy a published image
 
-From the repository root, list all published catalog entries:
+From the repository root, use the listing tool in a sibling `dib7`
+checkout to list all published catalog entries.
 
 ```bash
 python3 ../dib7/bin/list-image-catalog.py
@@ -89,20 +92,36 @@ truth. See [`doc/vault-sync.md`](doc/vault-sync.md),
 
 ## Checks
 
-Run the catalog and Vault-runner unit tests with:
+Run the local gate before committing:
+
+```bash
+tests/validate.sh
+```
+
+It runs the unit tests, `bash -n` on the shell scripts, `terraform fmt -check`,
+and `terraform validate` on a scratch copy of each provider root. It needs no
+cloud or Vault access. With Terraform's default installer, each scratch init
+contacts the registry and reuses packages in
+`~/.cache/dib7-deploy/terraform-plugins`. To validate offline, point
+`TF_CLI_CONFIG_FILE` at a Terraform CLI config that uses a populated
+filesystem mirror. The existing warm cache can serve as the mirror if it
+contains every locked provider for your platform:
+
+```hcl
+provider_installation {
+  filesystem_mirror {
+    path = "/absolute/path/to/populated/provider-mirror"
+  }
+}
+```
+
+If the mirror uses the default cache path, create a separate directory and
+point `TF_PLUGIN_CACHE_DIR` at it. Set `SKIP_TERRAFORM_VALIDATE=1` to run
+the other checks without initializing Terraform. Run the unit tests on their
+own with the following command.
 
 ```bash
 python3 -m unittest discover -s tests -v
-```
-
-This repository currently has no tracked CI pipeline; run the unit tests and
-Terraform checks locally before committing. `validate` needs each root's
-`.terraform/` from a prior `init` (`terraform -chdir=environments/<provider>
-init -backend=false` is enough) but no credentials:
-
-```bash
-terraform fmt -check -recursive environments/
-for root in environments/*/ ; do terraform -chdir="$root" validate ; done
 ```
 
 See [`doc/state-management.md`](doc/state-management.md) for separate

@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     terraform_args = terraform_args_or_error(parser, args.terraform_args, "vsphere")
-    report_stale_tfvars("vsphere", VSPHERE_ROOT, terraform_args)
+    report_stale_tfvars("vsphere", VSPHERE_ROOT, terraform_args, terraform_bin=args.terraform_bin)
 
     credentials = None
     vcenter_key = None

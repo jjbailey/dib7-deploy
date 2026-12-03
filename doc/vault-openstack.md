@@ -2,9 +2,9 @@
 
 The OpenStack runner reads the selected project from HashiCorp Vault KV v2,
 then passes authentication settings to the provider through its supported
-`OS_*` environment variables. The encrypted
-`dib7/vaults/openstack.yml` is the source of truth; HashiCorp Vault is its
-runtime mirror. Passwords are not put in tfvars or Terraform resource
+`OS_*` environment variables. HashiCorp Vault mirrors the encrypted
+`openstack.yml` in [dib7's vault directory](vault-sync.md).
+Passwords are not put in tfvars or Terraform resource
 configuration.
 
 ## Vault setup

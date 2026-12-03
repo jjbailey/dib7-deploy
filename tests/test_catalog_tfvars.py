@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 
@@ -146,6 +147,64 @@ class CatalogSelectionTests(unittest.TestCase):
             self.assertEqual(result, 0)
             self.assertIn('image_artifact_id = "ami-1234abcd"', output_path.read_text(encoding="utf-8"))
             self.assertIn("Wrote", stdout.getvalue())
+
+    def test_default_output_keeps_other_regions_file(self) -> None:
+        west, east = image(), image(region="us-east-1", artifact_id="ami-5678ef01")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            catalog_path = temp_path / "catalog.json"
+            catalog_path.write_text(
+                json.dumps({"schema_version": 1, "images": [west, east]}), encoding="utf-8"
+            )
+
+            def run(region: str) -> int:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    return catalog_tfvars.generate(
+                        "aws", "ami", "test",
+                        ["ubuntu26041-base", "--catalog", str(catalog_path), "--region", region],
+                    )
+
+            with patch.object(catalog_tfvars, "REPO_ROOT", temp_path):
+                output = catalog_tfvars._default_output("aws", west)
+                self.assertEqual(run("us-west-2"), 0)
+                self.assertEqual(run("us-west-2"), 0)  # regenerating one region is fine
+                self.assertEqual(run("us-east-1"), 1)
+            self.assertIn('"ami-1234abcd"', output.read_text(encoding="utf-8"))
+
+    def test_default_output_protects_other_scopes_and_unreadable_targets(self) -> None:
+        first = image(scope={"content_library": "Base Images"})
+        second = image(scope={"content_library": "Base-Images"}, artifact_id="ami-other")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({"schema_version": 1, "images": [first, second]}))
+
+            def run(library: str, *extra: str) -> int:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    return catalog_tfvars.generate(
+                        "aws", "ami", "test",
+                        ["ubuntu26041-base", "--catalog", str(catalog),
+                         "--scope", f"content_library={library}", *extra],
+                    )
+
+            with patch.object(catalog_tfvars, "REPO_ROOT", root):
+                output = catalog_tfvars._default_output("aws", first)
+                self.assertEqual(output, catalog_tfvars._default_output("aws", second))
+                self.assertEqual(run("Base Images"), 0)
+                self.assertEqual(run("Base-Images"), 1)
+                self.assertEqual(output.read_text(), catalog_tfvars._render_tfvars(first))
+
+                for unreadable in ('image_region = "us-west-2"\n',
+                                   catalog_tfvars._render_tfvars(first).replace(
+                                       '{ "content_library" = "Base Images" }', "{ INVALID }")):
+                    with self.subTest(unreadable=unreadable):
+                        output.write_text(unreadable)
+                        self.assertEqual(run("Base Images"), 1)
+                        self.assertEqual(output.read_text(), unreadable)
+
+                alternate = root / "second.tfvars"
+                self.assertEqual(run("Base-Images", "--output", str(alternate)), 0)
+                self.assertEqual(alternate.read_text(), catalog_tfvars._render_tfvars(second))
 
 if __name__ == "__main__":
     unittest.main()

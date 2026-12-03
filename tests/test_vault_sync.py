@@ -62,5 +62,26 @@ class AnsibleVaultValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(sync_helper.SyncError, "YAML mapping"):
             self.read_yaml("gcp", "- not-a-mapping\n- still-not-a-mapping\n")
 
+class VaultWriteTests(unittest.TestCase):
+    def test_write_failure_includes_vault_error_but_not_the_secret(self) -> None:
+        failure = sync_helper.subprocess.CalledProcessError(
+            2, ["vault", "write"], output="sample-secret",
+            stderr=("Error writing data to secret/data/aws.\n\n"
+                    "Code: 403. Errors:\n\n* permission denied for sample-secret\n"))
+        args = SimpleNamespace(source_file="source.yml", kv_mount="secret",
+                               secret_path="dib7-deploy/aws", vault_bin="vault", dry_run=False)
+        document = {"aws_projects": {"123456789012": {"aws_secret_access_key": "sample-secret"}}}
+        with (
+            patch.object(sync_helper.Path, "is_file", return_value=True),
+            patch.object(sync_helper, "_read_ansible_vault", return_value=document),
+            patch.object(sync_helper.shutil, "which", return_value="/usr/bin/vault"),
+            patch.object(sync_helper.subprocess, "run", side_effect=failure),
+        ):
+            with self.assertRaises(sync_helper.SyncError) as raised:
+                sync_helper._sync("aws", args)
+        self.assertIn("permission denied", str(raised.exception))
+        self.assertIn("exit status 2", str(raised.exception))
+        self.assertNotIn("sample-secret", str(raised.exception))
+
 if __name__ == "__main__":
     unittest.main()

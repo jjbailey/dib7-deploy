@@ -259,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--duration-seconds",
         type=int,
-        default=int(os.environ.get("DIB7_AWS_SESSION_DURATION_SECONDS", "3600")),
+        default=os.environ.get("DIB7_AWS_SESSION_DURATION_SECONDS", "3600"),
         help="STS credential lifetime in seconds (default: 3600)",
     )
     parser.add_argument(
@@ -271,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     terraform_args = terraform_args_or_error(parser, args.terraform_args, "aws")
-    report_stale_tfvars("aws", AWS_ROOT, terraform_args)
+    report_stale_tfvars("aws", AWS_ROOT, terraform_args, terraform_bin=args.terraform_bin)
 
     command = terraform_args[0]
     credentials: dict[str, str] | None = None

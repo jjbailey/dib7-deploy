@@ -8,18 +8,27 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import stat
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
+from dib7_paths import default_catalog_path
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CATALOG = REPO_ROOT.parent / "dib7" / "catalogs" / "image-catalog.json"
+DEFAULT_CATALOG = default_catalog_path()
 LOGICAL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 EPOCH_VERSION_RE = re.compile(r"^[0-9]+$")
 GENERATED_HEADER = "# Generated from the dib7 image catalog. Do not edit by hand."
 TFVARS_LINE_RE = re.compile(r"^([a-z_]+) = (.*)$")
-HCL_STRING_PAIR_RE = re.compile(r'("(?:[^"\\]|\\.)*") = ("(?:[^"\\]|\\.)*")')
+HCL_QUOTED_STRING = r'"(?:[^"\\]|\\.)*"'
+HCL_STRING_PAIR = rf"({HCL_QUOTED_STRING}) = ({HCL_QUOTED_STRING})"
+HCL_STRING_PAIR_RE = re.compile(HCL_STRING_PAIR)
+HCL_SCOPE_RE = re.compile(rf"\{{(?: {HCL_STRING_PAIR}(?:, {HCL_STRING_PAIR})* )?\}}")
+IMAGE_TARGET_FIELDS = ("logical_name", "artifact_type", "project", "region", "scope")
 
 class CatalogError(Exception):
     """An actionable catalog or selector error."""
@@ -203,15 +212,20 @@ def read_generated_tfvars(path: Path) -> dict[str, Any] | None:
         for line in lines[1:]:
             match = TFVARS_LINE_RE.match(line)
             if not match:
-                continue
+                return None
             name, raw = match.groups()
+            if name in values:
+                return None
             if raw == "null":
                 values[name] = None
-            elif raw.startswith("{"):
-                values[name] = {
-                    json.loads(key): json.loads(value)
-                    for key, value in HCL_STRING_PAIR_RE.findall(raw)
-                }
+            elif name == "image_scope":
+                if not HCL_SCOPE_RE.fullmatch(raw):
+                    return None
+                pairs = HCL_STRING_PAIR_RE.findall(raw)
+                scope = {json.loads(key): json.loads(value) for key, value in pairs}
+                if len(scope) != len(pairs):
+                    return None
+                values[name] = scope
             else:
                 values[name] = json.loads(raw)
     except json.JSONDecodeError:
@@ -278,6 +292,36 @@ def _default_output(provider: str, image: dict[str, Any]) -> Path:
     filename = "-".join(re.sub(r"[^A-Za-z0-9._-]+", "-", part).strip("-") for part in parts)
     return REPO_ROOT / "inventory" / provider / f"{filename}.tfvars"
 
+def _write_default_output(output: Path, image: dict[str, Any], contents: str) -> None:
+    target = {f"image_{field}": image.get(field) for field in IMAGE_TARGET_FIELDS}
+    target["image_scope"] = image.get("scope", {})
+
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(contents)
+
+        # Publish a new file atomically, without racing another generator
+        # that selects a different target with the same default filename.
+        try:
+            os.link(temporary, output)
+            return
+        except FileExistsError:
+            pass
+
+        mode = output.lstat().st_mode
+        existing = read_generated_tfvars(output) if stat.S_ISREG(mode) else None
+        if existing is None or not target.keys() <= existing.keys():
+            raise CatalogError(f"cannot identify the target in {output}. Pass --output to choose a destination")
+        if any(existing[name] != value for name, value in target.items()):
+            raise CatalogError(f"{output} belongs to a different catalog target. Pass --output to write elsewhere")
+
+        temporary.chmod(stat.S_IMODE(mode))
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
+
 def _parse_scope_selector(value: str) -> tuple[str, str]:
     if "=" not in value:
         raise argparse.ArgumentTypeError("scope selectors must use KEY=VALUE")
@@ -332,7 +376,11 @@ def generate(provider: str, artifact_type: str, description: str, argv: list[str
         )
         output = args.output or _default_output(provider, image)
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(_render_tfvars(image), encoding="utf-8")
+        contents = _render_tfvars(image)
+        if args.output is None:
+            _write_default_output(output, image, contents)
+        else:
+            output.write_text(contents, encoding="utf-8")
     except (CatalogError, OSError, KeyError, TypeError) as exc:
         print(f"{provider} tfvars generation failed: {exc}", file=sys.stderr)
         return 1

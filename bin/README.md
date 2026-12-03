@@ -24,14 +24,20 @@ python3 bin/generate-openstack-tfvars.py ubuntu26041-base --region US-WEST-OR-1 
 python3 bin/generate-vsphere-tfvars.py ubuntu26041-base --scope vcenter=legacy --scope content_library=Content_Library
 ```
 
-The default catalog is `../dib7/catalogs/image-catalog.json`, resolved
-relative to this repository. Pass `--catalog PATH` when consuming another
-catalog snapshot. Use `--output PATH` to choose a different destination. By
-default the output filename includes the selected project and non-location
+Generators and wrappers use `$DIB7_CATALOG_DIR/image-catalog.json` when
+`DIB7_CATALOG_DIR` is set. Otherwise they use
+`$ARTIFACT_ROOT/catalogs/image-catalog.json` (`ARTIFACT_ROOT` defaults to
+`/work/dib7`). If that file is missing, they fall back to
+`catalogs/image-catalog.json` in the sibling dib7 checkout when it exists.
+To use a different snapshot for generation and drift checks, set
+`DIB7_CATALOG_DIR` for both commands. The generators also accept
+`--catalog PATH` for a one-time input file and `--output PATH` for a
+different destination. The default filename includes the selected project and non-location
 scope, but omits region and zone for a consistent naming convention across
 providers. All non-location scope values use the same `key-value` filename
-format, including vSphere's vCenter and content-library scope. Use `--output`
-to keep separate files for regional variants.
+format, including vSphere's vCenter and content-library scope. If the default
+file already describes a different target or its target is unreadable, use
+`--output` to choose a destination.
 
 All generators emit the same catalog-derived variable names: `image_logical_name`,
 `image_artifact_id`, `image_artifact_type`, `image_version`,
@@ -42,10 +48,9 @@ the EC2 key pair name to the SSH username when no explicit `key_name` is given.
 OpenStack defaults the Nova key pair name to the catalog SSH username unless
 `key_pair` is set explicitly.
 
-The canonical provider settings and credentials remain in the encrypted
-`dib7/vaults/` files. Mirror those files into HashiCorp Vault after
-updating them with `bin/sync-ansible-vault-to-hashicorp.py`; see
-`doc/vault-sync.md`.
+After editing the encrypted provider files in dib7's vault directory,
+mirror them into HashiCorp Vault with `bin/sync-ansible-vault-to-hashicorp.py`.
+See the [Vault sync guide](../doc/vault-sync.md) for source lookup and setup.
 
 The Terraform roots currently include AWS, Azure, GCP, OpenStack, and vSphere.
 Run them with `bin/terraform-aws.py`, `bin/terraform-azure.py`,
@@ -55,17 +60,31 @@ Vault. See the provider environment READMEs and `doc/vault-aws.md`,
 `doc/vault-azure.md`, `doc/vault-gcp.md`, `doc/vault-openstack.md`, and
 `doc/vault-vsphere.md` for launch inputs and Vault setup.
 
-Before `plan` or `apply`, the wrappers compare each generated `-var-file`
-with the current dib7 catalog and warn when it no longer names the newest
-published entry for its target. dib7 republishes GCP, Azure, OpenStack,
-and vSphere images in place under the same name and keeps only the latest
-catalog row, so an older file can name a deleted OpenStack image or label new
-image content with an old version. Regenerate the file before creating or
-replacing instances. Regenerating changes `image_version`, which replaces
-instances deployed from the older version. The warning does not stop the run,
-so deploying an older AWS AMI on purpose still works. Set
-`DIB7_STRICT_CATALOG=1` to make drift, or an unreadable catalog, stop the run
-instead.
+## Catalog checks
+
+Before `plan` or `apply`, the wrappers compare generated tfvars files with the
+current dib7 catalog. This covers `-var-file` on the command line or in
+`TF_CLI_ARGS` or `TF_CLI_ARGS_<command>`, and generated `terraform.tfvars`
+and `*.auto.tfvars` files. For `apply PLAN`, the wrapper checks the image
+variables recorded in the saved plan. For a fresh plan, supply image inputs
+through generated tfvars and keep image overrides out of launch settings and
+`-var` flags so Terraform uses the values the wrapper checked. If strict mode
+finds no generated tfvars for a fresh plan, the wrapper warns and lets
+Terraform continue.
+
+dib7 republishes GCP, Azure, OpenStack, and vSphere images in place and
+keeps only the latest catalog row. An older file can name a deleted OpenStack
+image or label new content with the previous version. Review the Terraform
+plan after regenerating. Azure, GCP, and vSphere replace the instance when
+`image_version` changes. An AWS AMI ID or OpenStack image ID change also
+replaces the instance.
+
+For GCP, Azure, OpenStack, and vSphere, drift or an unreadable catalog stops the
+run, as does a saved plan whose image inputs cannot be read. Regenerate the
+tfvars and save a new plan if the saved plan is stale. For AWS these checks
+only warn so operators can deploy older AMIs that are still available.
+Set `DIB7_STRICT_CATALOG=1` to stop on catalog check failures or
+`DIB7_STRICT_CATALOG=0` to treat them as warnings.
 
 Use `python3 bin/backup-terraform-state.py DESTINATION` to copy state snapshots
 to a mounted backup disk or secured share outside the repository. See

@@ -3,8 +3,8 @@
 The GCP Terraform wrapper selects a project entry from HashiCorp Vault KV v2
 and supplies its service-account key to the Google provider through the
 Terraform process environment. HashiCorp Vault mirrors
-`dib7/vaults/gcp.yml`; that Ansible Vault file is the source of truth. See
-[`vault-sync.md`](vault-sync.md) for the sync command. The key is not written
+`gcp.yml` from dib7's vault directory. See the [Vault sync guide](vault-sync.md)
+for the source location and command. The key is not written
 to tfvars, a temporary file, a Terraform data resource, or Terraform state.
 The wrapper also removes Vault and OpenBao tokens and alternate Google
 Application Default Credentials sources from Terraform's environment.
@@ -16,7 +16,7 @@ Application Default Credentials sources from Terraform's environment.
   path. The Vault CLI may also obtain a token from its configured token helper.
 - The `vault` CLI, Terraform, and Python 3.
 - A GCP service-account key JSON in the selected project entry in
-  `dib7/vaults/gcp.yml`. The sync command mirrors this data into KV v2.
+  the encrypted `gcp.yml`. The sync command mirrors this data into KV v2.
   Grant the service account only the permissions needed to create instances
   in the selected project.
 - The Compute Engine API must already be enabled. Grant

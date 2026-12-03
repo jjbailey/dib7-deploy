@@ -121,3 +121,14 @@ All are optional. `instance_name` and `key_name` default from the catalog
 | `iam_instance_profile`        | none                 | existing instance profile name      |
 | `metadata_http_tokens`        | `required` (IMDSv2)  | `optional` also allows IMDSv1       |
 | `tags`                        | `{}`                 | additional instance tags            |
+
+## Updating to a new image
+
+The instance's `ami` cannot change in place, so applying tfvars regenerated
+for a newer AMI **destroys the running instance and creates a new one**. Plan
+first and check for `must be replaced`.
+
+The wrapper warns when generated image tfvars or a saved plan are stale.
+Older AMIs can still be deployed while they are available. Set
+`DIB7_STRICT_CATALOG=1` to stop on catalog check failures. See the shared
+[catalog checks](../../bin/README.md#catalog-checks) for details.

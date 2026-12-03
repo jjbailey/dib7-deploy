@@ -42,3 +42,14 @@ ignored by Git; keep it local and back it up to a secured location outside the
 repository.
 See [`doc/state-management.md`](../../doc/state-management.md) for named
 workspaces and external state backups.
+
+## Updating to a new image
+
+The instance is tied to the catalog version through `replace_triggered_by`, so
+applying tfvars regenerated for a newer version **destroys the running
+instance and creates a new one**, even though the image self-link stays the
+same. Plan first and check for `must be replaced`.
+
+The wrapper stops when generated image tfvars or a saved plan are stale.
+Regenerate the tfvars and create a new plan. See the shared
+[catalog checks](../../bin/README.md#catalog-checks) for inputs and overrides.

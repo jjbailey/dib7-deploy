@@ -1,12 +1,11 @@
 # Keep HashiCorp Vault in sync with Ansible Vault
 
-`dib7` owns the provider settings and credentials in its encrypted files:
-
-- `dib7/vaults/aws.yml`
-- `dib7/vaults/azure.yml`
-- `dib7/vaults/gcp.yml`
-- `dib7/vaults/openstack.yml`
-- `dib7/vaults/vsphere.yml`
+`dib7` owns the provider settings and credentials in its encrypted files.
+They live in dib7's vault directory: `$DIB7_VAULT_DIR` when set, else
+`$ARTIFACT_ROOT/vaults` (default `/work/dib7/vaults`). If that directory is
+missing and the sibling `dib7` checkout's `vaults/` contains a `*.yml`
+file, sync uses that legacy directory. Each provider's encrypted file is
+named `<provider>.yml` within the selected directory.
 
 Those Ansible Vault files are the source of truth. This repository can mirror
 each complete document into HashiCorp Vault KV v2, where the Terraform
@@ -56,10 +55,11 @@ in again; the wrappers do not fall back to another token.
 The `DIB7_VAULT_*` settings below configure KV mount and secret paths; they do
 not configure the Vault server address or authentication.
 
-The command uses `ansible-vault view`, following `VAULT_PASSWORD_FILE` or
-`~/.ssh/dib-vault-pass` when available and prompting otherwise. It validates
-the decrypted YAML, then streams it to the Vault CLI over stdin. It does not
-print credential values or write decrypted data to a temporary file. Use
+The command uses `ansible-vault view`. If you set `VAULT_PASSWORD_FILE`, it
+must name an existing file. Otherwise the command uses `~/.dib-vault-pass`
+when present or lets Ansible Vault prompt for the password. It validates the
+decrypted YAML and streams it to the Vault CLI over stdin. Failed
+writes report the exit status and a fixed HTTP summary when available. Use
 `--dry-run` to decrypt and validate without writing. The Azure vault must
 contain an `azure_projects` mapping; unlike the other providers, it never had
 a legacy flat form. The HashiCorp Vault token used for sync needs `create` and
@@ -71,13 +71,13 @@ auth roles used to run Terraform.
 
 By default, the exact Ansible mappings are mirrored here:
 
-| Ansible source         | HashiCorp KV v2 path               |
-| ---------------------- | ---------------------------------- |
-| `vaults/aws.yml`       | `secret/dib7-deploy/aws`       |
-| `vaults/azure.yml`     | `secret/dib7-deploy/azure`     |
-| `vaults/gcp.yml`       | `secret/dib7-deploy/gcp`       |
-| `vaults/openstack.yml` | `secret/dib7-deploy/openstack` |
-| `vaults/vsphere.yml`   | `secret/dib7-deploy/vsphere`   |
+| Ansible source  | HashiCorp KV v2 path               |
+| --------------- | ---------------------------------- |
+| `aws.yml`       | `secret/dib7-deploy/aws`       |
+| `azure.yml`     | `secret/dib7-deploy/azure`     |
+| `gcp.yml`       | `secret/dib7-deploy/gcp`       |
+| `openstack.yml` | `secret/dib7-deploy/openstack` |
+| `vsphere.yml`   | `secret/dib7-deploy/vsphere`   |
 
 Override the KV mount with `--kv-mount` or `DIB7_VAULT_KV_MOUNT`. Override a
 provider path with `--secret-path` or `DIB7_VAULT_AWS_SECRET_PATH` /
@@ -101,7 +101,7 @@ matches a project key, project name, or project ID using `--target-project` or
 Otherwise one `openstack_projects` entry is selected automatically.
 
 Other options: `--source-file` syncs a file other than
-`dib7/vaults/<provider>.yml`, and `--vault-bin` names the HashiCorp Vault
+`<provider>.yml` in that vault directory, and `--vault-bin` names the HashiCorp Vault
 CLI executable. The script looks for `ansible-vault` in `$DIB7_VENV_BIN`
 (default `~/.dib7/bin`) before searching `PATH`.
 

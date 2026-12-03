@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from urllib.parse import urlparse
 
 from catalog_tfvars import (
     DEFAULT_CATALOG,
+    IMAGE_TARGET_FIELDS,
     CatalogError,
     _read_catalog,
     catalog_drift,
@@ -131,62 +133,132 @@ def normalize_terraform_args(args: list[str]) -> list[str]:
     return args[1:] if args and args[0] == "--" else args
 
 CATALOG_CHECK_COMMANDS = frozenset({"plan", "apply"})
+CATALOG_COMMAND_VALUE_FLAGS = frozenset({
+    "backup", "generate-config-out", "lock-timeout", "out", "parallelism", "replace",
+    "state", "state-out", "target", "var", "var-file",
+})
+# dib7 republishes these providers' images in place, so a stale tfvars file
+# names a deleted image or labels new content with an old version. AWS keeps
+# every AMI, so deploying an older one on purpose stays a warning.
+STRICT_CATALOG_PROVIDERS = frozenset({"azure", "gcp", "openstack", "vsphere"})
 
-def _var_files(terraform_args: list[str], root: Path) -> list[Path]:
-    """Return -var-file paths as Terraform resolves them from the provider root."""
-    paths = []
-    args = iter(terraform_args[1:])
+def strict_catalog(provider: str) -> bool:
+    """DIB7_STRICT_CATALOG=1 or 0 forces strict or warn-only; unset depends on the provider."""
+    value = os.environ.get("DIB7_STRICT_CATALOG", "").strip().lower()
+    if value in {"1", "true", "yes"}:
+        return True
+    if value in {"0", "false", "no"}:
+        return False
+    return provider in STRICT_CATALOG_PROVIDERS
+
+def _catalog_arguments(command: str, explicit_args: list[str]) -> tuple[str | None, list[str]]:
+    """Find the first positional argument and explicit or injected var files."""
+    injected_args = []
+    for name in (f"TF_CLI_ARGS_{command}", "TF_CLI_ARGS"):
+        try:
+            injected_args.extend(shlex.split(os.environ.get(name, "")))
+        except ValueError:
+            raise CatalogError(f"cannot parse Terraform arguments in {name}") from None
+
+    var_files = []
+    args = iter([*injected_args, *explicit_args])
     for arg in args:
+        if arg == "--":
+            return next(args, None), var_files
+        if not arg.startswith("-") or arg == "-":
+            return arg, var_files
         flag, separator, value = arg.partition("=")
-        if flag not in {"-var-file", "--var-file"}:
+        flag = flag.removeprefix("--") if flag.startswith("--") else flag.removeprefix("-")
+        if flag not in CATALOG_COMMAND_VALUE_FLAGS:
             continue
         if not separator:
             value = next(args, "")
-        if value:
-            path = Path(value).expanduser()
-            paths.append(path if path.is_absolute() else root / path)
-    return paths
+        if flag == "var-file" and value:
+            var_files.append(value)
+    return None, var_files
+
+def _saved_plan_image(terraform_bin: str, root: Path, plan: str) -> dict[str, Any]:
+    """Read the saved image inputs without logging plan data or fetching credentials."""
+    environment = terraform_environment()
+    for name in ("TF_CLI_ARGS", "TF_CLI_ARGS_show", "TF_LOG", "TF_LOG_PATH",
+                 "TF_LOG_CORE", "TF_LOG_PROVIDER"):
+        environment.pop(name, None)
+    try:
+        result = subprocess.run(
+            [terraform_bin, f"-chdir={root}", "show", "-json", "--", plan],
+            check=True,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            env=environment,
+        )
+        variables = json.loads(result.stdout)["variables"]
+        values = {
+            f"image_{field}": variables[f"image_{field}"]["value"]
+            for field in (*IMAGE_TARGET_FIELDS, "artifact_id", "version")
+        }
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        raise CatalogError(f"cannot read catalog image inputs from saved plan {plan!r}") from None
+
+    if any(not isinstance(values[field], str) or not values[field] for field in (
+        "image_logical_name", "image_artifact_type", "image_artifact_id", "image_version",
+    )):
+        raise CatalogError(f"cannot identify the catalog image in saved plan {plan!r}")
+    return values
 
 def report_stale_tfvars(
     provider: str,
     root: Path,
     terraform_args: list[str],
     catalog: Path = DEFAULT_CATALOG,
+    *,
+    terraform_bin: str = "terraform",
 ) -> None:
-    """Warn when a generated tfvars file no longer matches the image catalog.
-
-    dib7 republishes GCP, Azure, OpenStack, and vSphere images in place and
-    keeps only the latest catalog row, so an older tfvars file can name a
-    deleted image or label current content with an old version. By default
-    this only warns, so deploying an older AWS AMI on purpose is still
-    allowed; DIB7_STRICT_CATALOG=1 makes drift (or an unreadable catalog)
-    stop the run.
-    """
-    strict = os.environ.get("DIB7_STRICT_CATALOG", "").strip().lower() in {"1", "true", "yes"}
+    """Check catalog image inputs from generated tfvars or a saved plan."""
     if not terraform_args or terraform_args[0] not in CATALOG_CHECK_COMMANDS:
         return
-    generated = [
-        (path, values)
-        for path in _var_files(terraform_args, root)
-        if (values := read_generated_tfvars(path)) is not None
-    ]
-    if not generated:
+    command, *args = terraform_args
+    if args in (["-help"], ["--help"], ["-h"]):
         return
+    strict = strict_catalog(provider)
     try:
+        positional, var_files = _catalog_arguments(command, args)
+        saved_plan = positional if command == "apply" else None
+        if saved_plan is not None:
+            inputs = [(Path(saved_plan).name, _saved_plan_image(terraform_bin, root, saved_plan))]
+        else:
+            paths = [root / "terraform.tfvars", *sorted(root.glob("*.auto.tfvars"))]
+            paths.extend(root / path for path in var_files)
+            inputs = [
+                (path.name, values)
+                for path in dict.fromkeys(paths)
+                if (values := read_generated_tfvars(path)) is not None
+            ]
+        if not inputs:
+            if strict:
+                print("Warning: no generated image tfvars found for the catalog check", file=sys.stderr)
+            return
         images = _read_catalog(catalog)
     except CatalogError as exc:
         if strict:
-            raise SystemExit(f"Error: cannot compare tfvars with the image catalog: {exc}") from exc
+            raise SystemExit(
+                f"Error: cannot compare tfvars with the image catalog: {exc}; "
+                "set DIB7_STRICT_CATALOG=0 to continue anyway"
+            ) from exc
         print(f"Warning: cannot compare tfvars with the image catalog: {exc}", file=sys.stderr)
         return
     stale = False
-    for path, values in generated:
+    for source, values in inputs:
         drift = catalog_drift(provider, values, images)
         if drift:
             stale = True
-            print(f"Warning: {path.name}: {drift}", file=sys.stderr)
+            print(f"Warning: {source}: {drift}", file=sys.stderr)
     if stale and strict:
-        raise SystemExit("Error: DIB7_STRICT_CATALOG is set; regenerate the tfvars before continuing")
+        action = "regenerate the tfvars and create a new saved plan" if saved_plan is not None else "regenerate the tfvars"
+        raise SystemExit(
+            f"Error: {action} before continuing, or set "
+            "DIB7_STRICT_CATALOG=0 to continue anyway"
+        )
 
 def run_terraform(
     terraform_bin: str,

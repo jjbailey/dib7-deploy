@@ -4,8 +4,8 @@ The AWS Terraform wrapper reads the selected project entry from HashiCorp
 Vault KV v2 and starts Terraform with AWS credentials in its environment. With
 a role ARN, it calls `AssumeRole`. Without one, it reuses a supplied session
 token or calls `GetSessionToken` using long-term IAM-user credentials.
-HashiCorp Vault mirrors `dib7/vaults/aws.yml`; that Ansible Vault file is
-the source of truth. See [`vault-sync.md`](vault-sync.md) for the sync command.
+HashiCorp Vault mirrors the encrypted `aws.yml` in dib7's vault directory.
+See the [Vault sync guide](vault-sync.md) for the source location and command.
 Terraform does not read the base key directly, and no credential is written to
 a tfvars file or returned through a Terraform data resource.
 
@@ -36,7 +36,7 @@ It grants no write or delete access. Adjust the policy if you choose another
 mount or path, and attach it to the identity used by the Vault CLI.
 
 Run `bin/sync-ansible-vault-to-hashicorp.py aws` after changing
-`dib7/vaults/aws.yml`. It mirrors the full `aws_projects` mapping to
+the encrypted `aws.yml`. It mirrors the full `aws_projects` mapping to
 `secret/dib7-deploy/aws`. The wrapper reads `aws_access_key_id`,
 `aws_secret_access_key`, and optional `aws_session_token` from the selected
 entry; it also accepts the former standalone `access_key` / `secret_key` KV
