@@ -91,6 +91,35 @@ def _temporary_credentials(args: argparse.Namespace) -> tuple[dict[str, str], st
 
     data = _read_secret(args.kv_mount, args.secret_path)
     project = _select_project(data, args.target_project)
+    expected_account_ids = set()
+    requested = args.target_project.strip() if args.target_project else ""
+    if re.fullmatch(r"\d{12}", requested):
+        expected_account_ids.add(requested)
+    configured_account = project.get("aws_account_id")
+    if not isinstance(configured_account, str) or not configured_account.strip():
+        configured_account = project.get("account_id")
+    if configured_account is not None:
+        configured_account = str(configured_account).strip()
+        if re.fullmatch(r"\d{12}", configured_account):
+            expected_account_ids.add(configured_account)
+    if args.role_arn:
+        role_account = re.match(r"^arn:[^:]+:iam::(\d{12}):role/", args.role_arn)
+        if role_account:
+            expected_account_ids.add(role_account.group(1))
+    if len(expected_account_ids) > 1:
+        raise VaultError(
+            "AWS target account selectors disagree: "
+            + ", ".join(sorted(expected_account_ids))
+        )
+    # Fail closed: without an expected account the Vault keys could point
+    # Terraform at any account they happen to belong to.
+    if not expected_account_ids:
+        raise VaultError(
+            "cannot verify the target AWS account; pass --target-project as the "
+            "12-digit account ID, add aws_account_id to the Vault entry, or use --role-arn"
+        )
+    expected_account = next(iter(expected_account_ids))
+
     access_key = _required_secret_any(
         project,
         [args.access_key_field, "aws_access_key_id", "access_key"],
@@ -144,41 +173,16 @@ def _temporary_credentials(args: argparse.Namespace) -> tuple[dict[str, str], st
         "AWS_SECRET_ACCESS_KEY": str(credentials["SecretAccessKey"]),
         "AWS_SESSION_TOKEN": str(credentials["SessionToken"]),
     }
-    identity = boto3.session.Session(
-        aws_access_key_id=result["AWS_ACCESS_KEY_ID"],
-        aws_secret_access_key=result["AWS_SECRET_ACCESS_KEY"],
-        aws_session_token=result["AWS_SESSION_TOKEN"],
-        region_name=args.sts_region,
-    ).client("sts").get_caller_identity()
+    if args.role_arn or not session_token:
+        # Verify the credentials Terraform will receive after an STS exchange.
+        sts = boto3.session.Session(
+            aws_access_key_id=result["AWS_ACCESS_KEY_ID"],
+            aws_secret_access_key=result["AWS_SECRET_ACCESS_KEY"],
+            aws_session_token=result["AWS_SESSION_TOKEN"],
+            region_name=args.sts_region,
+        ).client("sts")
+    identity = sts.get_caller_identity()
 
-    expected_account_ids = set()
-    requested = args.target_project.strip() if args.target_project else ""
-    if re.fullmatch(r"\d{12}", requested):
-        expected_account_ids.add(requested)
-    configured_account = project.get("aws_account_id")
-    if not isinstance(configured_account, str) or not configured_account.strip():
-        configured_account = project.get("account_id")
-    if configured_account is not None:
-        configured_account = str(configured_account).strip()
-        if re.fullmatch(r"\d{12}", configured_account):
-            expected_account_ids.add(configured_account)
-    if args.role_arn:
-        role_account = re.match(r"^arn:[^:]+:iam::(\d{12}):role/", args.role_arn)
-        if role_account:
-            expected_account_ids.add(role_account.group(1))
-    if len(expected_account_ids) > 1:
-        raise VaultError(
-            "AWS target account selectors disagree: "
-            + ", ".join(sorted(expected_account_ids))
-        )
-    # Fail closed: without an expected account the Vault keys could point
-    # Terraform at any account they happen to belong to.
-    if not expected_account_ids:
-        raise VaultError(
-            "cannot verify the target AWS account; pass --target-project as the "
-            "12-digit account ID, add aws_account_id to the Vault entry, or use --role-arn"
-        )
-    expected_account = next(iter(expected_account_ids))
     actual_account = str(identity["Account"])
     if actual_account != expected_account:
         raise VaultError(

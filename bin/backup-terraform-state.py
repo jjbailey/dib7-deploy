@@ -44,9 +44,9 @@ def backup_state(
             if path.name == ".terraform.tfstate.lock.info":
                 locked.append(path)
             elif (
-                not path.is_symlink()
+                (path.name == "terraform.tfstate" or path.name.startswith("terraform.tfstate."))
+                and not path.is_symlink()
                 and path.is_file()
-                and (path.name == "terraform.tfstate" or path.name.startswith("terraform.tfstate."))
             ):
                 state_files.append(path)
     if locked and not force:
