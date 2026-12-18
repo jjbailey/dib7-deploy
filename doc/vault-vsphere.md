@@ -15,6 +15,11 @@ template, which Terraform looks up and clones. See the [vSphere provider
 documentation](https://registry.terraform.io/providers/vmware/vsphere/latest/docs)
 for supported inventory resources and launch settings.
 
+The deployment identity needs permission to deploy the source template,
+create the VM in the destination folder, assign it to the resource pool,
+and allocate space on the datastore.
+[vSphere CloneVM_Task privileges](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.VirtualMachine.html#clone).
+
 ## Vault setup
 
 The Ansible Vault entries contain `vcenter_hostname`, `vcenter_username`,
@@ -98,6 +103,7 @@ The optional SSH key uses cloud-init's VMware GuestInfo datasource; the guest
 image must have that datasource enabled and VMware Tools installed. The key is
 installed for the guest image's default user, whose login name is recorded in
 the catalog.
+[cloud-init VMware GuestInfo SSH keys](https://docs.cloud-init.io/en/latest/reference/datasources/vmware.html#providing-public-ssh-keys).
 
 Initialize and plan from the repository root:
 

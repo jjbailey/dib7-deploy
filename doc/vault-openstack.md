@@ -65,7 +65,11 @@ This writes
 `inventory/openstack/ubuntu26041-base-project-${OS_CATALOG_PROJECT}.tfvars`.
 The catalog project identifies the image owner. Terraform creates the server
 in the project selected from Vault; that can be a different project if the
-image is shared with it.
+image is shared with it. For a Glance image with `shared` visibility, the
+owner adds the target project as a member. Accept the membership using the
+target project's credentials so the image appears in the image list that
+Terraform checks during planning.
+[Glance image sharing](https://docs.openstack.org/api-ref/image/v2/#sharing).
 
 Create a separate local launch settings file such as
 `inventory/openstack/ubuntu26041-base-launch.settings.tfvars`:
@@ -78,8 +82,8 @@ network_name  = "REPLACE_WITH_NETWORK"
 # Set network_id instead of network_name when selecting by UUID.
 # network_id = "REPLACE_WITH_NETWORK_UUID"
 
-# Defaults to the catalog SSH username; the matching key pair must exist
-# in the selected OpenStack project.
+# Defaults to the catalog SSH username. The matching key pair must belong
+# to the OpenStack user selected from Vault.
 # key_pair = "ubuntu"
 
 security_groups = ["default"]
@@ -91,7 +95,9 @@ and `metadata` (additional Nova server metadata, default `{}`).
 Set exactly one of `network_name` and `network_id`. The flavor and network
 must exist in the selected project and region. The key pair defaults to the
 catalog SSH username; set `key_pair` explicitly to use a differently named
-existing Nova key pair. `security_groups` defaults to `default`.
+existing Nova key pair. Nova associates key pairs with the authenticated
+user. `security_groups` defaults to `default`.
+[Nova key pairs](https://docs.openstack.org/api-ref/compute/#keypairs-keypairs).
 
 Initialize and plan from the repository root:
 

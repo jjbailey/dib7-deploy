@@ -20,8 +20,9 @@ Application Default Credentials sources from Terraform's environment.
   Grant the service account only the permissions needed to create instances
   in the selected project.
 - The Compute Engine API must already be enabled. Grant
-  `roles/iam.serviceAccountUser` as well if Terraform attaches a service
-  account to the instance.
+  `roles/iam.serviceAccountUser` on the attached service account if Terraform
+  sets `service_account_email`.
+  [Compute Engine IAM roles](https://docs.cloud.google.com/compute/docs/access/iam#the_serviceaccountuser_role).
 
 Create a dedicated Vault policy:
 
@@ -103,9 +104,10 @@ Use `python3 bin/terraform-gcp.py apply` with the same variable files to
 launch. `assign_public_ip` allocates an external address; VPC firewall rules
 must still allow SSH from an appropriate source range. If you provide
 `ssh_public_key`, Terraform combines it with `image_ssh_username` from the
-catalog and installs that key through instance metadata. You can instead use
-OS Login or keys already managed by the project and leave `ssh_public_key`
-unset.
+catalog and writes it to instance metadata. When OS Login is enabled,
+the guest ignores both instance and project metadata SSH keys. Leave
+`ssh_public_key` unset and use the OS Login IAM roles and SSH identity.
+[Compute Engine OS Login](https://docs.cloud.google.com/compute/docs/oslogin).
 
 Terraform state is local and plaintext at `inventory/gcp/terraform.tfstate`
 (or under `inventory/gcp/terraform.tfstate.d/<workspace>/` for a named

@@ -24,9 +24,13 @@ so a logged-in `az` session or a managed identity is never used instead.
   command mirrors this data into KV v2. dib7's own import fields
   (`location`, `storage_account`, `storage_container`) are ignored here.
 - The service principal needs permission to create network interfaces, public
-  IP addresses, and VMs in the deployment resource group and to read the
-  managed image (for example, Contributor on the resource group or the
-  subscription).
+  IP addresses, and VMs in the deployment resource group. It also needs read
+  access to the managed image and any referenced SSH key resource, plus
+  permission to join the existing subnet and any network security group the
+  root attaches. If those resources live in other resource groups, grant
+  access at their scope as well.
+  [Network interface permissions](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-network-interface#permissions)
+  and [network security group permissions](https://learn.microsoft.com/en-us/azure/virtual-network/manage-network-security-group#permissions).
 - The `Microsoft.Compute` and `Microsoft.Network` resource providers must
   already be registered in the subscription. The Terraform root does not
   register providers. Check and register them once with:
@@ -69,9 +73,12 @@ az network nsg rule create --resource-group rg-wus2 --nsg-name nsg-wus2 \
   --protocol Tcp --destination-port-ranges 22 --source-address-prefixes "$MY_IP"
 ```
 
-A Standard public IP address denies all inbound traffic unless a network
-security group allows it, so attach one with an SSH rule when you need to log
-in. Restrict `--source-address-prefixes` to the addresses you connect from.
+A Standard public IP address requires a network security group to allow
+inbound SSH. If the subnet and NIC both have security groups, both must allow
+the connection. Restrict `--source-address-prefixes` to the addresses you
+connect from.
+[Azure public IP addresses](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses)
+and [network security group rule evaluation](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-group-how-it-works#inbound-traffic).
 
 The VM's admin user is the catalog's `image_ssh_username`. Its SSH public key
 comes from an Azure SSH public key resource, named after that username unless
@@ -88,11 +95,10 @@ extensions are unavailable.
 Generate the image variables from the current `dib7` catalog. The
 catalog's `image_project` is the subscription that holds the managed image,
 and the VM is created in the image's location: a managed image can only be
-used in its own region. Set `AZURE_CATALOG_PROJECT` to that subscription ID
-before running the examples, and `AZURE_TARGET_PROJECT` to the Ansible Vault
-key or subscription ID of the deployment entry. These are shell variables used
-to build the generator and file paths; the Terraform wrapper's Vault selector
-is `DIB7_AZURE_TARGET_PROJECT` or `--target-project`.
+used in its own region and subscription. Set `AZURE_CATALOG_PROJECT` to that
+subscription ID and `AZURE_TARGET_PROJECT` to the Vault key or subscription ID
+of a deployment entry for the same subscription. The Terraform wrapper's
+Vault selector is `DIB7_AZURE_TARGET_PROJECT` or `--target-project`.
 
 ```bash
 python3 bin/generate-azure-tfvars.py ubuntu26041-base --project "${AZURE_CATALOG_PROJECT}"
@@ -126,10 +132,21 @@ Other optional launch settings, with their defaults, are `zone` (none),
 subscription in the image's location and supports Hyper-V Gen2:
 
 ```bash
-az vm list-skus --location westus2 --size Standard_B2 --output table
+az vm list-skus --subscription "$AZURE_CATALOG_PROJECT" --location westus2 \
+  --resource-type virtualMachines --size Standard_B2als_v2 --all \
+  --query "[?name=='Standard_B2als_v2'].{
+    Name:name, Generations:capabilities[?name=='HyperVGenerations'].value,
+    Restrictions:restrictions, Zones:locationInfo[].zones[]
+  }" \
+  --output json
 ```
 
-A size listed with zone restrictions can still be used with `zone` unset.
+Check that `Generations` includes `V2`, then check the restrictions and, if
+setting `zone`, whether that zone is available for the subscription. The
+identity running this lookup needs `Microsoft.Compute/skus/read` at
+subscription scope.
+[Azure SKU availability](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-sku-not-available)
+and [Azure Compute permissions](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute#microsoftcompute).
 
 Initialize and plan from the repository root:
 
