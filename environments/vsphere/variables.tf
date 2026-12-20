@@ -72,6 +72,13 @@ variable "target_vcenter_key" {
   nullable    = true
 }
 
+variable "destroy_without_template" {
+  description = "Skip the source template lookup when the runner requests a destroy-only operation."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "datacenter" {
   description = "vSphere datacenter name; defaults from the selected Ansible Vault entry."
   type        = string

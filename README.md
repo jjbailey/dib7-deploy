@@ -13,7 +13,7 @@ an instance in the corresponding environment.
 
 ## Prerequisites
 
-- Terraform 1.5.0 or later (the provider roots require `>= 1.5.0`).
+- HashiCorp Terraform 1.5.0 or later (the provider roots require `>= 1.5.0`).
 - Python 3.10 or later with the dependencies in `requirements.txt` (`boto3`
   for the AWS wrapper, `PyYAML` for the Vault sync script). Create the
   `~/.dib7` environment once, then install the dependencies:
@@ -26,7 +26,7 @@ an instance in the corresponding environment.
 - The HashiCorp `vault` CLI, configured as described in
   [`doc/vault-sync.md`](doc/vault-sync.md), and `ansible-vault` for syncing.
 - A published image catalog from `dib7` and access to its encrypted
-  provider vaults if you run the sync command. Both default to locations under
+  Ansible Vault provider files if you run the sync command. Both default to locations under
   `ARTIFACT_ROOT` (`/work/dib7`). See the
   [catalog lookup order](bin/README.md) and [Vault source lookup order](doc/vault-sync.md).
 
@@ -81,9 +81,10 @@ The launch environments are [AWS](environments/aws/README.md),
 [Azure](environments/azure/README.md), [GCP](environments/gcp/README.md), [OpenStack](environments/openstack/README.md),
 and [vSphere](environments/vsphere/README.md). Each uses catalog-derived image
 fields and keeps destination placement and VM settings in local inventory.
-Provider credentials are read from HashiCorp Vault at runtime; Vault mirrors
-the provider data in `dib7` Ansible Vault, which remains the source of
-truth. See [`doc/vault-sync.md`](doc/vault-sync.md),
+The encrypted Ansible Vault files in `dib7` are the source of truth for
+provider credentials and settings. The sync script decrypts them with
+`ansible-vault` and copies the data to HashiCorp Vault KV v2. The Terraform
+wrappers read the mirrored data at runtime with the HashiCorp `vault` CLI. See [`doc/vault-sync.md`](doc/vault-sync.md),
 [`doc/vault-aws.md`](doc/vault-aws.md),
 [`doc/vault-azure.md`](doc/vault-azure.md),
 [`doc/vault-gcp.md`](doc/vault-gcp.md),

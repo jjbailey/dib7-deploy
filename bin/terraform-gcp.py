@@ -63,6 +63,11 @@ def _select_project(data: dict[str, Any], requested: str | None) -> dict[str, An
     # Continue to accept the old standalone KV object and the legacy flat
     # Ansible Vault shape while the canonical source is mirrored.
     if "service_account_key" in data or "gcp_project" in data:
+        project_id = data.get("gcp_project", data.get("project_id"))
+        if requested is not None and (
+            not isinstance(project_id, str) or requested != project_id.strip()
+        ):
+            raise VaultError("the selected GCP project did not match the legacy Vault entry")
         return data
     raise VaultError("Vault data must contain gcp_projects or a legacy GCP project mapping")
 
@@ -109,6 +114,7 @@ def _terraform_environment(
             # key, so Terraform would act as a different identity.
             "GOOGLE_IMPERSONATE_SERVICE_ACCOUNT",
             "GOOGLE_IMPERSONATE_SERVICE_ACCOUNT_DELEGATES",
+            "TF_VAR_project_id",
         )
     )
     if credentials_json is not None:

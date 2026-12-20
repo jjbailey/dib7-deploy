@@ -1,10 +1,10 @@
-# Vault credentials for AWS Terraform
+# HashiCorp Vault credentials for AWS Terraform
 
 The AWS Terraform wrapper reads the selected project entry from HashiCorp
 Vault KV v2 and starts Terraform with AWS credentials in its environment. With
 a role ARN, it calls `AssumeRole`. Without one, it reuses a supplied session
 token or calls `GetSessionToken` using long-term IAM-user credentials.
-HashiCorp Vault mirrors the encrypted `aws.yml` in dib7's vault directory.
+HashiCorp Vault mirrors the encrypted `aws.yml` in dib7's Ansible Vault directory.
 See the [Vault sync guide](vault-sync.md) for the source location and command.
 Terraform does not read the base key directly, and no credential is written to
 a tfvars file or returned through a Terraform data resource.
@@ -100,7 +100,7 @@ The wrapper resolves credentials for each plan or apply invocation, so the
 same wrapper can apply a saved plan later without preserving credentials in
 that plan. When it uses long-term IAM-user credentials, it requests a new STS
 session; supplied session credentials are passed through as-is, and assumed-role
-credentials are obtained through `AssumeRole`. It strips Vault and OpenBao
+credentials are obtained through `AssumeRole`. It strips HashiCorp Vault
 tokens from Terraform's environment.
 
 Temporary AWS credentials are passed only through process memory and the

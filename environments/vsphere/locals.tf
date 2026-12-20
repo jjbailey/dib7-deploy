@@ -5,7 +5,7 @@ locals {
     ? data.vsphere_resource_pool.target[0].id
     : data.vsphere_host.compute[0].resource_pool_id
   )
-  effective_guest_id = var.guest_id != null ? var.guest_id : data.vsphere_virtual_machine.image_template.guest_id
+  effective_guest_id = var.guest_id != null ? var.guest_id : one(data.vsphere_virtual_machine.image_template[*].guest_id)
   firmware           = var.image_boot_mode == "uefi" ? "efi" : "bios"
 
   guest_metadata = var.ssh_public_key == null ? null : {

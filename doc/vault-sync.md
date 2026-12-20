@@ -21,7 +21,7 @@ it:
 ~/.dib7/bin/python bin/sync-ansible-vault-to-hashicorp.py vsphere
 ```
 
-## Configure the Vault CLI on the client
+## Configure the HashiCorp Vault CLI on the client
 
 This repository does not set Vault server or authentication environment
 variables. The Terraform wrappers invoke `vault kv get`, passing the current
@@ -55,7 +55,8 @@ in again; the wrappers do not fall back to another token.
 The `DIB7_VAULT_*` settings below configure KV mount and secret paths; they do
 not configure the Vault server address or authentication.
 
-The command uses `ansible-vault view`. If you set `VAULT_PASSWORD_FILE`, it
+The sync command uses `ansible-vault view` to decrypt the source file. If you
+set the Ansible Vault setting `VAULT_PASSWORD_FILE`, it
 must name an existing file. Otherwise the command uses `~/.dib-vault-pass`
 when present or lets Ansible Vault prompt for the password. It validates the
 decrypted YAML and streams it to the Vault CLI over stdin. Failed

@@ -54,6 +54,14 @@ applying tfvars regenerated for a newer version **destroys the running VM and
 clones a new one from the template**. Plan first and check for
 `must be replaced`.
 
-The wrapper stops when generated image tfvars or a saved plan are stale.
+For deployments, the wrapper stops when generated image tfvars or a saved plan are stale.
 Regenerate the tfvars and create a new plan. See the shared
 [catalog checks](../../bin/README.md#catalog-checks) for inputs and overrides.
+
+The publisher must advance the catalog version when republishing a template
+under the same name. That version change triggers VM replacement.
+
+Use the wrapper's `destroy` or `plan -destroy` with the VM's original workspace
+and launch inputs to tear it down after the source template has been removed.
+These operations skip the template lookup and catalog freshness check. A saved
+destroy plan still requires the same HashiCorp Vault vCenter selection.

@@ -3,11 +3,11 @@
 The OpenStack runner reads the selected project from HashiCorp Vault KV v2,
 then passes authentication settings to the provider through its supported
 `OS_*` environment variables. HashiCorp Vault mirrors the encrypted
-`openstack.yml` in [dib7's vault directory](vault-sync.md).
+`openstack.yml` in [dib7's Ansible Vault directory](vault-sync.md).
 Passwords are not put in tfvars or Terraform resource
 configuration.
 
-## Vault setup
+## HashiCorp Vault setup
 
 Mirror the Ansible Vault source after it changes:
 
@@ -40,10 +40,11 @@ the runner prefers it and omits the project name. It clears inherited
 OpenStack authentication variables before setting the selected Vault values,
 so another sourced OpenStack environment cannot silently change the target.
 
-When the selected Vault entry sets `region_name`, the runner also passes it to
-Terraform as `TF_VAR_target_region`. The plan then fails if the catalog's
-`image_region` differs, so a Vault entry for one region cannot launch an image
-recorded for another. Omit `region_name` from the Vault entry to skip the check.
+When the selected HashiCorp Vault entry sets `region_name`, the runner passes
+it to fresh plans as the final `-var=target_region=...` argument. The plan
+fails if the catalog's `image_region` differs. Before applying a saved plan,
+the runner compares the recorded image region with the selected entry.
+Omit `region_name` from the Ansible Vault source entry to skip this check.
 
 ## Generate catalog variables and launch
 

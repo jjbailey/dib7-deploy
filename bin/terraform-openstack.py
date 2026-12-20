@@ -17,6 +17,7 @@ from terraform_runner import (
     VaultError,
     add_runner_arguments,
     read_secret as _read_secret,
+    protect_target,
     report_stale_tfvars,
     run_terraform,
     terraform_environment,
@@ -29,6 +30,10 @@ DEFAULT_SECRET_PATH = "dib7-deploy/openstack"
 OPENSTACK_AUTH_ENV = (
     "OS_AUTH_URL",
     "OS_USERNAME",
+    "OS_USER_ID",
+    "OS_APPLICATION_CREDENTIAL_ID",
+    "OS_APPLICATION_CREDENTIAL_NAME",
+    "OS_APPLICATION_CREDENTIAL_SECRET",
     "OS_PASSWORD",
     "OS_PROJECT_NAME",
     "OS_PROJECT_ID",
@@ -38,6 +43,10 @@ OPENSTACK_AUTH_ENV = (
     "OS_USER_DOMAIN_ID",
     "OS_PROJECT_DOMAIN_NAME",
     "OS_PROJECT_DOMAIN_ID",
+    "OS_DEFAULT_DOMAIN",
+    "OS_DOMAIN_ID",
+    "OS_DOMAIN_NAME",
+    "OS_SYSTEM_SCOPE",
     "OS_REGION_NAME",
     "OS_AUTH_TYPE",
     "OS_TOKEN",
@@ -47,6 +56,9 @@ OPENSTACK_AUTH_ENV = (
     "OS_IDENTITY_API_VERSION",
     "OS_INSECURE",
     "OS_CACERT",
+    "OS_CERT",
+    "OS_KEY",
+    "OS_SWAUTH",
     "OS_ENDPOINT_TYPE",
 )
 
@@ -169,7 +181,6 @@ def _credentials(
 
 def _terraform_environment(
     credentials: dict[str, str] | None = None,
-    region: str | None = None,
 ) -> dict[str, str]:
     env = terraform_environment(
         (
@@ -179,8 +190,6 @@ def _terraform_environment(
     )
     if credentials:
         env.update(credentials)
-    if region is not None:
-        env["TF_VAR_target_region"] = region
     return env
 
 def main(argv: list[str] | None = None) -> int:
@@ -196,7 +205,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     terraform_args = terraform_args_or_error(parser, args.terraform_args, "openstack")
-    report_stale_tfvars("openstack", OPENSTACK_ROOT, terraform_args, terraform_bin=args.terraform_bin)
+    saved_image = report_stale_tfvars(
+        "openstack", OPENSTACK_ROOT, terraform_args, terraform_bin=args.terraform_bin
+    )
 
     credentials = None
     project_name = None
@@ -222,11 +233,14 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
+    if region is not None:
+        terraform_args = protect_target("openstack", terraform_args, region, saved_image)
+
     return run_terraform(
         args.terraform_bin,
         OPENSTACK_ROOT,
         terraform_args,
-        _terraform_environment(credentials, region),
+        _terraform_environment(credentials),
     )
 
 if __name__ == "__main__":

@@ -104,7 +104,7 @@ def _terraform_environment(
     credentials: dict[str, str] | None = None,
     resource_group: str | None = None,
 ) -> dict[str, str]:
-    env = terraform_environment(AZURE_ALTERNATE_AUTH_ENV)
+    env = terraform_environment((*AZURE_ALTERNATE_AUTH_ENV, "TF_VAR_resource_group_name"))
     for name in AZURE_SERVICE_PRINCIPAL_ENV:
         env.pop(name, None)
     # Never fall back to an Azure CLI session or a managed identity.

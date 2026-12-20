@@ -1,13 +1,13 @@
-# Vault credentials for Azure Terraform
+# HashiCorp Vault credentials for Azure Terraform
 
 The Azure Terraform wrapper selects a project entry from HashiCorp Vault KV v2
 and supplies its service principal to the `azurerm` provider through the
 Terraform process environment (`ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`,
 `ARM_CLIENT_ID`, and `ARM_CLIENT_SECRET`). HashiCorp Vault mirrors
-`azure.yml` from dib7's vault directory. See the [Vault sync guide](vault-sync.md)
+`azure.yml` from dib7's Ansible Vault directory. See the [Vault sync guide](vault-sync.md)
 for the source location and command. The secret is not
 written to tfvars, a temporary file, a Terraform data resource, or Terraform
-state. The wrapper also removes Vault and OpenBao tokens and alternate
+state. The wrapper also removes HashiCorp Vault tokens and alternate
 `azurerm` credential sources (client certificates, OIDC tokens) from
 Terraform's environment, and sets `ARM_USE_CLI=false` and `ARM_USE_MSI=false`
 so a logged-in `az` session or a managed identity is never used instead.
