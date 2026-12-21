@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 
@@ -17,6 +19,7 @@ from terraform_runner import (
     NO_CREDENTIAL_COMMANDS,
     add_runner_arguments,
     normalize_terraform_args,
+    protect_target,
     terraform_args_or_error,
 )
 
@@ -37,6 +40,43 @@ class TerraformRunnerTests(unittest.TestCase):
             terraform_args_or_error(parser, args.terraform_args, "gcp"),
             ["plan", "-var=zone=us-west1-b"],
         )
+
+    def test_wrapper_appends_selected_region_after_user_inputs(self) -> None:
+        args = ["plan", "-var=target_region=other", "-var-file=launch.tfvars"]
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(protect_target("openstack", args, "selected", None), [
+                *args, "-var=target_region=selected",
+            ])
+
+    def test_saved_plan_target_is_checked_before_terraform_runs(self) -> None:
+        args = ["apply", "--", "fixture.tfplan"]
+        with patch.dict(os.environ, {}, clear=True):
+            for provider, saved_image in (
+                ("openstack", {"image_region": "selected"}),
+                ("vsphere", {"image_scope": {"vcenter": "selected"}}),
+            ):
+                with self.subTest(provider=provider):
+                    self.assertEqual(protect_target(provider, args, "selected", saved_image), args)
+                    with self.assertRaisesRegex(SystemExit, "does not match the saved plan"):
+                        protect_target(provider, args, "other", saved_image)
+                    with self.assertRaisesRegex(SystemExit, "cannot verify"):
+                        protect_target(provider, args, "selected", None)
+
+    def test_vsphere_skips_template_only_for_effective_destroy_mode(self) -> None:
+        with patch.dict(os.environ, {"TF_CLI_ARGS_plan": "-destroy"}, clear=True):
+            for args, expected in (
+                (["destroy"], "true"),
+                (["plan"], "true"),
+                (["apply", "-destroy"], "true"),
+                (["plan", "-destroy=false"], "false"),
+                (["apply", "-var=destroy_without_template=true"], "false"),
+            ):
+                with self.subTest(args=args):
+                    result = protect_target("vsphere", args, "selected", None)
+                    self.assertEqual(result[-2:], [
+                        "-var=target_vcenter_key=selected",
+                        f"-var=destroy_without_template={expected}",
+                    ])
 
 if __name__ == "__main__":
     unittest.main()

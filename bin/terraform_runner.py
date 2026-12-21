@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 from catalog_tfvars import (
     DEFAULT_CATALOG,
+    IMAGE_METADATA_FIELDS,
     IMAGE_TARGET_FIELDS,
     CatalogError,
     _read_catalog,
@@ -39,7 +40,7 @@ NO_CREDENTIAL_COMMANDS = frozenset(
     }
 )
 
-COMMON_CREDENTIAL_ENV = ("VAULT_TOKEN", "VAULT_NAMESPACE", "BAO_TOKEN")
+COMMON_CREDENTIAL_ENV = ("VAULT_TOKEN", "VAULT_NAMESPACE")
 
 def terraform_environment(extra_names: tuple[str, ...] = ()) -> dict[str, str]:
     """Copy the process environment without inherited credential selectors."""
@@ -110,7 +111,7 @@ def read_secret(mount: str, path: str) -> dict[str, Any]:
             command,
             check=True,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             env=vault_environment,
         )
     except FileNotFoundError as exc:
@@ -151,8 +152,8 @@ def strict_catalog(provider: str) -> bool:
         return False
     return provider in STRICT_CATALOG_PROVIDERS
 
-def _catalog_arguments(command: str, explicit_args: list[str]) -> tuple[str | None, list[str]]:
-    """Find the first positional argument and explicit or injected var files."""
+def _catalog_arguments(command: str, explicit_args: list[str]) -> tuple[str | None, list[str], bool]:
+    """Find the first positional argument, var files, and effective destroy mode."""
     injected_args = []
     for name in (f"TF_CLI_ARGS_{command}", "TF_CLI_ARGS"):
         try:
@@ -161,23 +162,26 @@ def _catalog_arguments(command: str, explicit_args: list[str]) -> tuple[str | No
             raise CatalogError(f"cannot parse Terraform arguments in {name}") from None
 
     var_files = []
+    destroy = command == "destroy"
     args = iter([*injected_args, *explicit_args])
     for arg in args:
         if arg == "--":
-            return next(args, None), var_files
+            return next(args, None), var_files, destroy
         if not arg.startswith("-") or arg == "-":
-            return arg, var_files
+            return arg, var_files, destroy
         flag, separator, value = arg.partition("=")
         flag = flag.removeprefix("--") if flag.startswith("--") else flag.removeprefix("-")
+        if flag == "destroy":
+            destroy = not separator or value in {"1", "t", "T", "true", "TRUE", "True"}
         if flag not in CATALOG_COMMAND_VALUE_FLAGS:
             continue
         if not separator:
             value = next(args, "")
         if flag == "var-file" and value:
             var_files.append(value)
-    return None, var_files
+    return None, var_files, destroy
 
-def _saved_plan_image(terraform_bin: str, root: Path, plan: str) -> dict[str, Any]:
+def _saved_plan_image(terraform_bin: str, root: Path, plan: str) -> tuple[dict[str, Any], bool]:
     """Read the saved image inputs without logging plan data or fetching credentials."""
     environment = terraform_environment()
     for name in ("TF_CLI_ARGS", "TF_CLI_ARGS_show", "TF_LOG", "TF_LOG_PATH",
@@ -192,19 +196,29 @@ def _saved_plan_image(terraform_bin: str, root: Path, plan: str) -> dict[str, An
             encoding="utf-8",
             env=environment,
         )
-        variables = json.loads(result.stdout)["variables"]
+        document = json.loads(result.stdout)
+        variables = document["variables"]
         values = {
             f"image_{field}": variables[f"image_{field}"]["value"]
-            for field in (*IMAGE_TARGET_FIELDS, "artifact_id", "version")
+            for field in (*IMAGE_TARGET_FIELDS, *IMAGE_METADATA_FIELDS, "artifact_id", "version")
         }
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        destroy_flag = variables.get("destroy_without_template", {}).get("value")
+        # Terraform stores an unconverted string for a CLI -var assignment.
+        destroy_without_template = (
+            destroy_flag in (True, "true")
+            and all(
+                change["change"]["actions"] in (["delete"], ["no-op"], ["read"])
+                for change in document["resource_changes"]
+            )
+        )
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError):
         raise CatalogError(f"cannot read catalog image inputs from saved plan {plan!r}") from None
 
     if any(not isinstance(values[field], str) or not values[field] for field in (
         "image_logical_name", "image_artifact_type", "image_artifact_id", "image_version",
     )):
         raise CatalogError(f"cannot identify the catalog image in saved plan {plan!r}")
-    return values
+    return values, destroy_without_template
 
 def report_stale_tfvars(
     provider: str,
@@ -213,19 +227,25 @@ def report_stale_tfvars(
     catalog: Path = DEFAULT_CATALOG,
     *,
     terraform_bin: str = "terraform",
-) -> None:
-    """Check catalog image inputs from generated tfvars or a saved plan."""
+) -> dict[str, Any] | None:
+    """Check catalog freshness and return the saved image inputs, if any."""
     if not terraform_args or terraform_args[0] not in CATALOG_CHECK_COMMANDS:
         return
     command, *args = terraform_args
     if args in (["-help"], ["--help"], ["-h"]):
         return
     strict = strict_catalog(provider)
+    saved_image = None
     try:
-        positional, var_files = _catalog_arguments(command, args)
+        positional, var_files, destroy = _catalog_arguments(command, args)
+        if provider == "vsphere" and destroy and positional is None:
+            return None
         saved_plan = positional if command == "apply" else None
         if saved_plan is not None:
-            inputs = [(Path(saved_plan).name, _saved_plan_image(terraform_bin, root, saved_plan))]
+            saved_image, destroy_without_template = _saved_plan_image(terraform_bin, root, saved_plan)
+            if provider == "vsphere" and destroy_without_template:
+                return saved_image
+            inputs = [(Path(saved_plan).name, saved_image)]
         else:
             paths = [root / "terraform.tfvars", *sorted(root.glob("*.auto.tfvars"))]
             paths.extend(root / path for path in var_files)
@@ -246,7 +266,7 @@ def report_stale_tfvars(
                 "set DIB7_STRICT_CATALOG=0 to continue anyway"
             ) from exc
         print(f"Warning: cannot compare tfvars with the image catalog: {exc}", file=sys.stderr)
-        return
+        return saved_image
     stale = False
     for source, values in inputs:
         drift = catalog_drift(provider, values, images)
@@ -259,6 +279,44 @@ def report_stale_tfvars(
             f"Error: {action} before continuing, or set "
             "DIB7_STRICT_CATALOG=0 to continue anyway"
         )
+
+    return saved_image
+
+def protect_target(
+    provider: str,
+    terraform_args: list[str],
+    target: str,
+    saved_image: dict[str, Any] | None,
+) -> list[str]:
+    """Bind the selected HashiCorp Vault target to Terraform's actual image inputs."""
+    command, *args = terraform_args
+    if command not in {"plan", "apply", "destroy"} or args in (["-help"], ["--help"], ["-h"]):
+        return terraform_args
+    try:
+        positional, _, destroy = _catalog_arguments(command, args)
+    except CatalogError as exc:
+        raise SystemExit(f"Error: {exc}") from exc
+
+    if command == "apply" and positional is not None:
+        if saved_image is None:
+            raise SystemExit("Error: cannot verify the selected HashiCorp Vault target in the saved plan")
+        if provider == "openstack":
+            image_target = saved_image["image_region"]
+        else:
+            scope = saved_image["image_scope"]
+            image_target = scope.get("vcenter") if isinstance(scope, dict) else None
+        if image_target != target:
+            raise SystemExit("Error: the selected HashiCorp Vault target does not match the saved plan")
+        return terraform_args
+
+    # Terraform takes the last CLI assignment, after environment and file inputs.
+    if provider == "openstack":
+        return [*terraform_args, f"-var=target_region={target}"]
+    return [
+        *terraform_args,
+        f"-var=target_vcenter_key={target}",
+        f"-var=destroy_without_template={str(destroy).lower()}",
+    ]
 
 def run_terraform(
     terraform_bin: str,

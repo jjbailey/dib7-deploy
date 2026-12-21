@@ -8,12 +8,17 @@ settings file under `inventory/azure/`.
 
 The catalog's `image_project` is the subscription that holds the managed
 image, and the VM is created in the image's location (`image_region`): a
-managed image can only be used in its own region. By default, the deployment
+managed image can only be used in its own region and subscription. Select a
+Vault entry for that subscription. By default, the deployment
 resource group comes from `resource_group` in the selected Ansible Vault
 entry; set `resource_group_name` in local launch settings to override it. The
 subnet, and any network security group, must already exist. The root creates
 the VM's network interface and, unless `assign_public_ip` is `false`, a static
 Standard public IP address.
+
+Azure Compute Gallery supports sharing images across subscriptions and
+replicating them across regions.
+[Microsoft's image storage options](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/imaging#image-storage-options).
 
 ## Select a published image
 

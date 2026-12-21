@@ -3,11 +3,11 @@
 The OpenStack runner reads the selected project from HashiCorp Vault KV v2,
 then passes authentication settings to the provider through its supported
 `OS_*` environment variables. HashiCorp Vault mirrors the encrypted
-`openstack.yml` in [dib7's vault directory](vault-sync.md).
+`openstack.yml` in [dib7's Ansible Vault directory](vault-sync.md).
 Passwords are not put in tfvars or Terraform resource
 configuration.
 
-## Vault setup
+## HashiCorp Vault setup
 
 Mirror the Ansible Vault source after it changes:
 
@@ -40,10 +40,11 @@ the runner prefers it and omits the project name. It clears inherited
 OpenStack authentication variables before setting the selected Vault values,
 so another sourced OpenStack environment cannot silently change the target.
 
-When the selected Vault entry sets `region_name`, the runner also passes it to
-Terraform as `TF_VAR_target_region`. The plan then fails if the catalog's
-`image_region` differs, so a Vault entry for one region cannot launch an image
-recorded for another. Omit `region_name` from the Vault entry to skip the check.
+When the selected HashiCorp Vault entry sets `region_name`, the runner passes
+it to fresh plans as the final `-var=target_region=...` argument. The plan
+fails if the catalog's `image_region` differs. Before applying a saved plan,
+the runner compares the recorded image region with the selected entry.
+Omit `region_name` from the Ansible Vault source entry to skip this check.
 
 ## Generate catalog variables and launch
 
@@ -65,7 +66,11 @@ This writes
 `inventory/openstack/ubuntu26041-base-project-${OS_CATALOG_PROJECT}.tfvars`.
 The catalog project identifies the image owner. Terraform creates the server
 in the project selected from Vault; that can be a different project if the
-image is shared with it.
+image is shared with it. For a Glance image with `shared` visibility, the
+owner adds the target project as a member. Accept the membership using the
+target project's credentials so the image appears in the image list that
+Terraform checks during planning.
+[Glance image sharing](https://docs.openstack.org/api-ref/image/v2/#sharing).
 
 Create a separate local launch settings file such as
 `inventory/openstack/ubuntu26041-base-launch.settings.tfvars`:
@@ -78,8 +83,8 @@ network_name  = "REPLACE_WITH_NETWORK"
 # Set network_id instead of network_name when selecting by UUID.
 # network_id = "REPLACE_WITH_NETWORK_UUID"
 
-# Defaults to the catalog SSH username; the matching key pair must exist
-# in the selected OpenStack project.
+# Defaults to the catalog SSH username. The matching key pair must belong
+# to the OpenStack user selected from Vault.
 # key_pair = "ubuntu"
 
 security_groups = ["default"]
@@ -91,7 +96,9 @@ and `metadata` (additional Nova server metadata, default `{}`).
 Set exactly one of `network_name` and `network_id`. The flavor and network
 must exist in the selected project and region. The key pair defaults to the
 catalog SSH username; set `key_pair` explicitly to use a differently named
-existing Nova key pair. `security_groups` defaults to `default`.
+existing Nova key pair. Nova associates key pairs with the authenticated
+user. `security_groups` defaults to `default`.
+[Nova key pairs](https://docs.openstack.org/api-ref/compute/#keypairs-keypairs).
 
 Initialize and plan from the repository root:
 

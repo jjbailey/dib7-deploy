@@ -7,7 +7,9 @@ zone are local launch settings.
 
 The catalog's project identifies the project that owns the image. The project
 used to create a server comes from the selected Vault credentials and may
-differ when the image is shared with that project.
+differ when the image is shared with that project. Accept the shared image
+membership in the target project so Terraform can find it during planning.
+See the [OpenStack setup guide](../../doc/vault-openstack.md#generate-catalog-variables-and-launch).
 
 ## Select a published image
 

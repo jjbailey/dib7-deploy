@@ -38,18 +38,18 @@ python3 ../dib7/bin/list-image-catalog.py \
   --provider aws --image ubuntu24045-base
 ```
 
-For example, to deploy `ubuntu24045-base` version `1791540001`, generate its
-AWS variables and check that the generator selected that version. The
-generator selects the newest published row for the requested image, project,
-and region; the check stops this example if that selection has changed.
+To deploy `ubuntu24045-base`, set `VERSION` to the current published version
+for the account and region shown in the catalog report. The generator selects
+the newest matching published row. The check stops this example if the
+selection has changed.
 
 ```bash
 set -e
 : "${AWS_TARGET_PROJECT:?Set the target AWS account ID}"
 : "${AWS_CATALOG_PROJECT:?Set the AWS account ID that owns the AMI}"
+: "${VERSION:?Set the published version from the catalog report}"
 AWS_REGION=us-west-2
 IMAGE=ubuntu24045-base
-VERSION=1791540001
 VARSFILE="../../inventory/aws/${IMAGE}-project-${AWS_CATALOG_PROJECT}.tfvars"
 WORKSPACE="aws-${AWS_TARGET_PROJECT}-${AWS_REGION}-${IMAGE}"
 
@@ -58,9 +58,10 @@ python3 bin/generate-aws-tfvars.py "$IMAGE" \
 grep -Fx "image_version = \"$VERSION\"" \
   "inventory/aws/${IMAGE}-project-${AWS_CATALOG_PROJECT}.tfvars" > /dev/null
 
-python3 bin/terraform-aws.py init
-python3 bin/terraform-aws.py workspace select -or-create "$WORKSPACE"
-python3 bin/terraform-aws.py --target-project="$AWS_TARGET_PROJECT" plan \
+~/.dib7/bin/python bin/terraform-aws.py init
+~/.dib7/bin/python bin/terraform-aws.py workspace select -or-create "$WORKSPACE"
+~/.dib7/bin/python bin/terraform-aws.py \
+  --target-project="$AWS_TARGET_PROJECT" plan \
   -var-file="$VARSFILE" -var='instance_name=ubuntu24045-example'
 ```
 
@@ -69,7 +70,12 @@ This example uses the default instance type and network settings. Supply
 launch settings for the intended subnet, security groups, public IP, and key
 pair when needed; see the guidance below. `AWS_CATALOG_PROJECT` identifies
 the AMI owner and can differ from `AWS_TARGET_PROJECT`, the account where the
-instance will be created.
+instance will be created. For a private AMI, the owner must grant launch
+permission to the target account in the AMI's region. If the backing snapshots
+are encrypted, the target account also needs access to the customer managed
+KMS key. AWS does not support sharing AMIs backed by snapshots encrypted with
+the default AWS managed key.
+[EC2 AMI sharing requirements](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/sharingamis-explicit.html).
 
 Set `subnet_id` and `vpc_security_group_ids` to select an explicit network.
 Without them, AWS selects the default network where available. A default

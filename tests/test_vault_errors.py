@@ -48,12 +48,13 @@ class VaultErrorDetailTests(unittest.TestCase):
 class AwsAccountCheckTests(unittest.TestCase):
     def credentials(self, project: dict, target: str | None) -> tuple:
         module = load_runner("aws")
-        sts = MagicMock()
-        sts.get_session_token.return_value = {"Credentials": {
+        self.sts = MagicMock()
+        self.sts.get_session_token.return_value = {"Credentials": {
             "AccessKeyId": "AK", "SecretAccessKey": "SK", "SessionToken": "ST"}}
-        sts.get_caller_identity.return_value = {"Account": "111111111111", "Arn": "arn:test"}
+        self.sts.get_caller_identity.return_value = {"Account": "111111111111", "Arn": "arn:test"}
+        self.session = MagicMock(return_value=types.SimpleNamespace(client=lambda _: self.sts))
         boto3 = types.SimpleNamespace(session=types.SimpleNamespace(
-            Session=lambda **_: types.SimpleNamespace(client=lambda _: sts)))
+            Session=self.session))
         args = types.SimpleNamespace(
             kv_mount="secret", secret_path="dib7-deploy/aws", target_project=target,
             access_key_field="aws_access_key_id", secret_key_field="aws_secret_access_key",
@@ -73,6 +74,17 @@ class AwsAccountCheckTests(unittest.TestCase):
         with self.assertRaises(module.VaultError) as caught:
             self.credentials({}, "lab")
         self.assertIn("cannot verify the target AWS account", str(caught.exception))
+        self.session.assert_not_called()
+
+    def test_supplied_session_is_used_to_verify_identity(self) -> None:
+        _, (credentials, account, _) = self.credentials({
+            "aws_account_id": "111111111111", "aws_session_token": "existing",
+        }, "lab")
+        self.assertEqual(credentials["AWS_SESSION_TOKEN"], "existing")
+        self.assertEqual(account, "111111111111")
+        self.assertEqual(self.session.call_count, 1)
+        self.sts.get_session_token.assert_not_called()
+        self.sts.get_caller_identity.assert_called_once()
 
     def test_other_account_is_rejected(self) -> None:
         with self.assertRaises(Exception) as caught:

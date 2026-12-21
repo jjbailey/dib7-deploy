@@ -29,6 +29,7 @@ HCL_STRING_PAIR = rf"({HCL_QUOTED_STRING}) = ({HCL_QUOTED_STRING})"
 HCL_STRING_PAIR_RE = re.compile(HCL_STRING_PAIR)
 HCL_SCOPE_RE = re.compile(rf"\{{(?: {HCL_STRING_PAIR}(?:, {HCL_STRING_PAIR})* )?\}}")
 IMAGE_TARGET_FIELDS = ("logical_name", "artifact_type", "project", "region", "scope")
+IMAGE_METADATA_FIELDS = ("architecture", "boot_mode", "ssh_username")
 
 class CatalogError(Exception):
     """An actionable catalog or selector error."""
@@ -149,6 +150,9 @@ def _select_image(
             f"--project, --region, and/or --scope KEY=VALUE. Available: {available}"
         )
 
+    return _latest_image(candidates, logical_name)
+
+def _latest_image(candidates: list[dict[str, Any]], logical_name: str) -> dict[str, Any]:
     if len(candidates) == 1:
         return candidates[0]
 
@@ -160,8 +164,8 @@ def _select_image(
             f"non-epoch versions ({found}); publish with a numeric run_id"
         )
 
-    latest_version = max(versions, key=int)
-    latest = [row for row in candidates if row.get("version") == latest_version]
+    latest_version = max(map(int, versions))
+    latest = [row for row in candidates if int(row["version"]) == latest_version]
     if len(latest) != 1:
         raise CatalogError(
             f"catalog has {len(latest)} entries for {logical_name!r} at latest version "
@@ -258,18 +262,22 @@ def catalog_drift(provider: str, tfvars: dict[str, Any], images: list[dict[str, 
             "catalog entry for this target; check the catalog before creating or "
             "replacing instances"
         )
-    if len(rows) == 1:
-        latest = rows[0]
-    elif all(isinstance(row["version"], str) and EPOCH_VERSION_RE.fullmatch(row["version"]) for row in rows):
-        latest = max(rows, key=lambda row: int(row["version"]))
-    else:
-        return None
-    if latest["version"] == version and latest["artifact_id"] == artifact_id:
-        return None
-    if latest["version"] == version:
+    try:
+        latest = _latest_image(rows, tfvars["image_logical_name"])
+    except CatalogError as exc:
+        return str(exc)
+    if latest["version"] != version:
+        change = f"the catalog now has version {latest['version']} ({latest['artifact_id']})"
+    elif latest["artifact_id"] != artifact_id:
         change = f"its artifact changed from {artifact_id} to {latest['artifact_id']}"
     else:
-        change = f"the catalog now has version {latest['version']} ({latest['artifact_id']})"
+        changed_fields = [
+            field for field in IMAGE_METADATA_FIELDS
+            if tfvars.get(f"image_{field}") != latest.get(field)
+        ]
+        if not changed_fields:
+            return None
+        change = f"catalog metadata changed ({', '.join(changed_fields)})"
     return (
         f"generated from version {version} ({artifact_id}), but {change}; "
         f"regenerate with bin/generate-{provider}-tfvars.py before creating or "

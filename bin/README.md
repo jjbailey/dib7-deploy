@@ -55,8 +55,8 @@ See the [Vault sync guide](../doc/vault-sync.md) for source lookup and setup.
 The Terraform roots currently include AWS, Azure, GCP, OpenStack, and vSphere.
 Run them with `bin/terraform-aws.py`, `bin/terraform-azure.py`,
 `bin/terraform-gcp.py`, `bin/terraform-openstack.py`, and
-`bin/terraform-vsphere.py`; these wrappers fetch provider credentials from
-Vault. See the provider environment READMEs and `doc/vault-aws.md`,
+`bin/terraform-vsphere.py`; these wrappers read provider credentials from
+HashiCorp Vault KV v2. See the provider environment READMEs and `doc/vault-aws.md`,
 `doc/vault-azure.md`, `doc/vault-gcp.md`, `doc/vault-openstack.md`, and
 `doc/vault-vsphere.md` for launch inputs and Vault setup.
 
@@ -80,7 +80,10 @@ plan after regenerating. Azure, GCP, and vSphere replace the instance when
 replaces the instance.
 
 For GCP, Azure, OpenStack, and vSphere, drift or an unreadable catalog stops the
-run, as does a saved plan whose image inputs cannot be read. Regenerate the
+run, as does a saved plan whose image inputs cannot be read. Published rows
+with ambiguous versions and changes to architecture, boot mode, or SSH username
+also trigger the check. The vSphere wrapper skips catalog freshness checks for
+destroy-only operations so a pruned template does not block teardown. Regenerate the
 tfvars and save a new plan if the saved plan is stale. For AWS these checks
 only warn so operators can deploy older AMIs that are still available.
 Set `DIB7_STRICT_CATALOG=1` to stop on catalog check failures or

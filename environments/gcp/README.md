@@ -10,7 +10,10 @@ The catalog's `image_project` identifies the image owner. By default, the
 deployment project comes from `gcp_project` in the selected Ansible Vault
 entry; set `project_id` in local launch settings to override it. The deployment
 service account must have permission to use the shared image in its source
-project and create instances in the destination project.
+project and create instances in the destination project. For a shared image,
+grant the deployment service account `roles/compute.imageUser` on the image
+or in its owner project.
+[Compute Engine custom image access](https://docs.cloud.google.com/compute/docs/images/managing-access-custom-images).
 
 ## Select a published image
 

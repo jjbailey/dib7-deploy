@@ -3,19 +3,18 @@ data "vsphere_datacenter" "target" {
 }
 
 data "vsphere_virtual_machine" "image_template" {
+  count         = var.destroy_without_template ? 0 : 1
   name          = var.image_artifact_id
   datacenter_id = data.vsphere_datacenter.target.id
   folder        = var.template_folder
 
   lifecycle {
-    # Check before the lookup so a vCenter mismatch is reported clearly
-    # instead of as a missing template.
     precondition {
       condition = (
         var.target_vcenter_key == null ||
-        lookup(var.image_scope, "vcenter", var.target_vcenter_key) == var.target_vcenter_key
+        lookup(var.image_scope, "vcenter", null) == var.target_vcenter_key
       )
-      error_message = "The selected Vault vCenter does not match the vCenter recorded in the image catalog scope."
+      error_message = "The selected HashiCorp Vault vCenter does not match the vCenter recorded in the image catalog scope."
     }
   }
 }
@@ -73,16 +72,23 @@ resource "vsphere_virtual_machine" "image" {
     thin_provisioned = var.thin_provisioned
   }
 
-  clone {
-    template_uuid = data.vsphere_virtual_machine.image_template.id
+  dynamic "clone" {
+    for_each = data.vsphere_virtual_machine.image_template
+    content {
+      template_uuid = clone.value.id
+    }
   }
 
   lifecycle {
+    precondition {
+      condition     = !var.destroy_without_template
+      error_message = "Skipping the image template lookup is only supported in destroy mode."
+    }
+
     replace_triggered_by = [terraform_data.image_revision]
 
-    # dib7 republishes templates under the same name, so the template
-    # UUID changes without a catalog version change. Replacement follows the
-    # catalog version through image_revision, not the template UUID.
+    # dib7 republishes templates under the same name. The publisher must
+    # advance the catalog version so image_revision triggers replacement.
     ignore_changes = [clone[0].template_uuid]
   }
 }

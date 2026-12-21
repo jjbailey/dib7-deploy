@@ -96,6 +96,48 @@ class CatalogDriftTests(unittest.TestCase):
         output = self.warnings([image(), image(version="1790514002", artifact_id="ami-new")])
         self.assertIn("1790514002", output)
 
+    def test_metadata_change_warns_even_when_version_and_artifact_match(self) -> None:
+        self.assertIn("catalog metadata changed (ssh_username)", self.warnings([
+            image(ssh_username="debian"),
+        ]))
+
+    def test_ambiguous_latest_rows_stop_strict_mode(self) -> None:
+        with patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "1"}):
+            for rows, expected in (
+                ([image(), image(version="manual")], "non-epoch versions"),
+                ([image(), image(artifact_id="duplicate")], "duplicate rows"),
+            ):
+                with self.subTest(expected=expected):
+                    with self.assertRaises(SystemExit):
+                        self.warnings(rows)
+                    with patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "0"}):
+                        self.assertIn(expected, self.warnings(rows))
+
+    def test_saved_vsphere_destroy_plan_ignores_missing_catalog(self) -> None:
+        row = image(provider="vsphere", scope={"vcenter": "test"})
+        self.tfvars.write_text(catalog_tfvars._render_tfvars(row), encoding="utf-8")
+        values = catalog_tfvars.read_generated_tfvars(self.tfvars)
+        assert values is not None
+        values["destroy_without_template"] = "true"
+        document = {
+            "variables": {key: {"value": value} for key, value in values.items()},
+            "resource_changes": [{"change": {"actions": ["delete"]}}],
+        }
+        with patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "1"}), patch.object(
+            terraform_runner.subprocess, "run"
+        ) as show:
+            show.return_value = SimpleNamespace(stdout=json.dumps(document))
+            plan = terraform_runner.report_stale_tfvars(
+                "vsphere", self.root, ["apply", "fixture.tfplan"], self.root / "missing.json"
+            )
+            self.assertEqual(plan["image_scope"], {"vcenter": "test"})
+            document["resource_changes"][0]["change"]["actions"] = ["create"]
+            show.return_value = SimpleNamespace(stdout=json.dumps(document))
+            with self.assertRaisesRegex(SystemExit, "cannot read catalog"):
+                terraform_runner.report_stale_tfvars(
+                    "vsphere", self.root, ["apply", "fixture.tfplan"], self.root / "missing.json"
+                )
+
     def test_removed_entry_warns(self) -> None:
         output = self.warnings([image(region="other-region")])
         self.assertIn("no published catalog entry", output)

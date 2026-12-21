@@ -61,7 +61,7 @@ def _read_ansible_vault(provider: str, source_file: Path) -> dict[str, Any]:
             command,
             check=True,
             stdout=subprocess.PIPE,
-            text=True,
+            encoding="utf-8",
         )
     except subprocess.CalledProcessError as exc:
         raise SyncError(

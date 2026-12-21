@@ -38,6 +38,20 @@ def _required_secret_any(data: dict[str, Any], fields: list[str], path: str) -> 
     names = " or ".join(repr(field) for field in fields)
     raise VaultError(f"{path} is missing a non-empty {names} value")
 
+def _account_id(project: dict[str, Any]) -> str:
+    for field in ("aws_account_id", "account_id"):
+        value = project.get(field)
+        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            if account_id := str(value).strip():
+                return account_id
+    return ""
+
+def _project_aliases(project: dict[str, Any]) -> set[str]:
+    profile = project.get("aws_profile")
+    if not isinstance(profile, str) or not profile.strip():
+        profile = project.get("profile")
+    return {_account_id(project), str(project.get("project_id", "")), str(profile or "")}
+
 def _select_project(data: dict[str, Any], requested: str | None) -> dict[str, Any]:
     requested = requested.strip() if requested and requested.strip() else None
     # Match dib7: without an explicit selector, accept the legacy flat
@@ -59,18 +73,7 @@ def _select_project(data: dict[str, Any], requested: str | None) -> dict[str, An
         for key, entry in projects.items():
             if not isinstance(entry, dict):
                 continue
-            account_id = entry.get("aws_account_id")
-            if not isinstance(account_id, str) or not account_id.strip():
-                account_id = entry.get("account_id")
-            profile = entry.get("aws_profile")
-            if not isinstance(profile, str) or not profile.strip():
-                profile = entry.get("profile")
-            aliases = {
-                str(key),
-                str(account_id or ""),
-                str(entry.get("project_id", "")),
-                str(profile or ""),
-            }
+            aliases = {str(key), *_project_aliases(entry)}
             if requested is None or requested in aliases:
                 matches.append(entry)
         if len(matches) != 1:
@@ -80,6 +83,12 @@ def _select_project(data: dict[str, Any], requested: str | None) -> dict[str, An
     # Accept the former standalone HashiCorp KV fields during migration and
     # the legacy flat Ansible Vault mapping.
     if any(field in data for field in ("aws_access_key_id", "access_key", "aws_region")):
+        # An explicit account ID can identify old entries with no configured
+        # ID. STS must still verify that the credentials match it.
+        if requested is not None and requested not in _project_aliases(data) and (
+            _account_id(data) or not re.fullmatch(r"\d{12}", requested)
+        ):
+            raise VaultError("the selected AWS project did not match the legacy Vault entry")
         return data
     raise VaultError("Vault data must contain aws_projects or a legacy AWS project mapping")
 
@@ -91,6 +100,31 @@ def _temporary_credentials(args: argparse.Namespace) -> tuple[dict[str, str], st
 
     data = _read_secret(args.kv_mount, args.secret_path)
     project = _select_project(data, args.target_project)
+    expected_account_ids = set()
+    requested = args.target_project.strip() if args.target_project else ""
+    if re.fullmatch(r"\d{12}", requested):
+        expected_account_ids.add(requested)
+    configured_account = _account_id(project)
+    if re.fullmatch(r"\d{12}", configured_account):
+        expected_account_ids.add(configured_account)
+    if args.role_arn:
+        role_account = re.match(r"^arn:[^:]+:iam::(\d{12}):role/", args.role_arn)
+        if role_account:
+            expected_account_ids.add(role_account.group(1))
+    if len(expected_account_ids) > 1:
+        raise VaultError(
+            "AWS target account selectors disagree: "
+            + ", ".join(sorted(expected_account_ids))
+        )
+    # Fail closed: without an expected account the Vault keys could point
+    # Terraform at any account they happen to belong to.
+    if not expected_account_ids:
+        raise VaultError(
+            "cannot verify the target AWS account; pass --target-project as the "
+            "12-digit account ID, add aws_account_id to the Vault entry, or use --role-arn"
+        )
+    expected_account = next(iter(expected_account_ids))
+
     access_key = _required_secret_any(
         project,
         [args.access_key_field, "aws_access_key_id", "access_key"],
@@ -144,41 +178,16 @@ def _temporary_credentials(args: argparse.Namespace) -> tuple[dict[str, str], st
         "AWS_SECRET_ACCESS_KEY": str(credentials["SecretAccessKey"]),
         "AWS_SESSION_TOKEN": str(credentials["SessionToken"]),
     }
-    identity = boto3.session.Session(
-        aws_access_key_id=result["AWS_ACCESS_KEY_ID"],
-        aws_secret_access_key=result["AWS_SECRET_ACCESS_KEY"],
-        aws_session_token=result["AWS_SESSION_TOKEN"],
-        region_name=args.sts_region,
-    ).client("sts").get_caller_identity()
+    if args.role_arn or not session_token:
+        # Verify the credentials Terraform will receive after an STS exchange.
+        sts = boto3.session.Session(
+            aws_access_key_id=result["AWS_ACCESS_KEY_ID"],
+            aws_secret_access_key=result["AWS_SECRET_ACCESS_KEY"],
+            aws_session_token=result["AWS_SESSION_TOKEN"],
+            region_name=args.sts_region,
+        ).client("sts")
+    identity = sts.get_caller_identity()
 
-    expected_account_ids = set()
-    requested = args.target_project.strip() if args.target_project else ""
-    if re.fullmatch(r"\d{12}", requested):
-        expected_account_ids.add(requested)
-    configured_account = project.get("aws_account_id")
-    if not isinstance(configured_account, str) or not configured_account.strip():
-        configured_account = project.get("account_id")
-    if configured_account is not None:
-        configured_account = str(configured_account).strip()
-        if re.fullmatch(r"\d{12}", configured_account):
-            expected_account_ids.add(configured_account)
-    if args.role_arn:
-        role_account = re.match(r"^arn:[^:]+:iam::(\d{12}):role/", args.role_arn)
-        if role_account:
-            expected_account_ids.add(role_account.group(1))
-    if len(expected_account_ids) > 1:
-        raise VaultError(
-            "AWS target account selectors disagree: "
-            + ", ".join(sorted(expected_account_ids))
-        )
-    # Fail closed: without an expected account the Vault keys could point
-    # Terraform at any account they happen to belong to.
-    if not expected_account_ids:
-        raise VaultError(
-            "cannot verify the target AWS account; pass --target-project as the "
-            "12-digit account ID, add aws_account_id to the Vault entry, or use --role-arn"
-        )
-    expected_account = next(iter(expected_account_ids))
     actual_account = str(identity["Account"])
     if actual_account != expected_account:
         raise VaultError(

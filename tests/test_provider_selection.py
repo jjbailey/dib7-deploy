@@ -128,6 +128,54 @@ class ProviderSelectionTests(unittest.TestCase):
         )
         self.assertEqual(selected["gcp_project"], "lab-project-id")
 
+    def test_flat_project_selectors_must_match(self) -> None:
+        aws = {"aws_region": "us-west-2", "aws_account_id": 123456789012}
+        self.assertIs(self.aws._select_project(aws, "123456789012"), aws)
+        without_account = {"aws_region": "us-west-2"}
+        self.assertIs(self.aws._select_project(without_account, "123456789012"), without_account)
+        with self.assertRaisesRegex(self.aws.VaultError, "did not match"):
+            self.aws._select_project(aws, "987654321098")
+        with self.assertRaisesRegex(self.aws.VaultError, "did not match"):
+            self.aws._select_project({"aws_region": "us-west-2"}, "wrong-alias")
+        mapped = {"aws_projects": {"lab": aws}}
+        self.assertIs(self.aws._select_project(mapped, "123456789012"), aws)
+
+        gcp = {"gcp_project": "lab-project-id"}
+        self.assertIs(self.gcp._select_project(gcp, "lab-project-id"), gcp)
+        with self.assertRaisesRegex(self.gcp.VaultError, "did not match"):
+            self.gcp._select_project(gcp, "wrong-project")
+
+    def test_provider_environment_drops_inherited_targets_and_auth_options(self) -> None:
+        cases = (
+            (self.azure, {"TF_VAR_resource_group_name": "old-resource-group"}),
+            (self.gcp, {"TF_VAR_project_id": "old-project"}),
+            (self.openstack, {
+                "OS_APPLICATION_CREDENTIAL_ID": "old-id",
+                "OS_APPLICATION_CREDENTIAL_NAME": "old-name",
+                "OS_APPLICATION_CREDENTIAL_SECRET": "placeholder",
+                "OS_SYSTEM_SCOPE": "true",
+                "OS_DEFAULT_DOMAIN": "old-domain",
+                "OS_DOMAIN_ID": "old-id",
+                "OS_DOMAIN_NAME": "old-domain",
+                "OS_USER_ID": "old-user",
+                "OS_CERT": "old-cert",
+                "OS_KEY": "old-key",
+                "OS_SWAUTH": "true",
+            }),
+            (self.vsphere, {
+                "VSPHERE_VCENTER": "other.example.test",
+                "VSPHERE_PERSIST_SESSION": "true",
+                "VSPHERE_VIM_SESSION_PATH": "old-vim-path",
+                "VSPHERE_REST_SESSION_PATH": "old-rest-path",
+                "VSPHERE_CLIENT_DEBUG": "true",
+                "VSPHERE_CLIENT_DEBUG_PATH": "old-debug-path",
+                "VSPHERE_CLIENT_DEBUG_PATH_RUN": "old-run-path",
+            }),
+        )
+        for runner, inherited in cases:
+            with self.subTest(runner=runner.__name__), patch.dict(runner.os.environ, inherited):
+                self.assertTrue(inherited.keys().isdisjoint(runner._terraform_environment()))
+
     def test_openstack_legacy_credentials_take_precedence_without_selector(self) -> None:
         legacy = {"project_name": "legacy-project"}
         data = {

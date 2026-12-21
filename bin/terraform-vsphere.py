@@ -17,6 +17,7 @@ from terraform_runner import (
     VaultError,
     add_runner_arguments,
     read_secret as _read_secret,
+    protect_target,
     report_stale_tfvars,
     run_terraform,
     terraform_environment,
@@ -104,24 +105,29 @@ def _credentials(
 
 def _terraform_environment(
     credentials: dict[str, str] | None = None,
-    vcenter_key: str | None = None,
     datacenter: str | None = None,
 ) -> dict[str, str]:
     # Provider authentication always comes from the selected Vault entry.
     env = terraform_environment(
         (
             "VSPHERE_SERVER",
+            "VSPHERE_VCENTER",
             "VSPHERE_USER",
             "VSPHERE_PASSWORD",
             "VSPHERE_ALLOW_UNVERIFIED_SSL",
+            "VSPHERE_PERSIST_SESSION",
+            "VSPHERE_VIM_SESSION_PATH",
+            "VSPHERE_REST_SESSION_PATH",
+            "VSPHERE_CLIENT_DEBUG",
+            "VSPHERE_CLIENT_DEBUG_PATH",
+            "VSPHERE_CLIENT_DEBUG_PATH_RUN",
         )
     )
     env.pop("TF_VAR_target_vcenter_key", None)
+    env.pop("TF_VAR_destroy_without_template", None)
     env.pop("TF_VAR_datacenter", None)
     if credentials:
         env.update(credentials)
-    if vcenter_key is not None:
-        env["TF_VAR_target_vcenter_key"] = vcenter_key
     if datacenter is not None:
         env["TF_VAR_datacenter"] = datacenter
     return env
@@ -139,7 +145,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     terraform_args = terraform_args_or_error(parser, args.terraform_args, "vsphere")
-    report_stale_tfvars("vsphere", VSPHERE_ROOT, terraform_args, terraform_bin=args.terraform_bin)
+    saved_image = report_stale_tfvars(
+        "vsphere", VSPHERE_ROOT, terraform_args, terraform_bin=args.terraform_bin
+    )
 
     credentials = None
     vcenter_key = None
@@ -154,11 +162,14 @@ def main(argv: list[str] | None = None) -> int:
         selected = f"key={vcenter_key}, " if vcenter_key is not None else ""
         print(f"Vault vSphere vCenter: {selected}server={hostname}", file=sys.stderr)
 
+    if vcenter_key is not None:
+        terraform_args = protect_target("vsphere", terraform_args, vcenter_key, saved_image)
+
     return run_terraform(
         args.terraform_bin,
         VSPHERE_ROOT,
         terraform_args,
-        _terraform_environment(credentials, vcenter_key, datacenter),
+        _terraform_environment(credentials, datacenter),
     )
 
 if __name__ == "__main__":

@@ -1,11 +1,11 @@
-# Vault credentials for vSphere Terraform
+# HashiCorp Vault credentials for vSphere Terraform
 
 The vSphere runner reads HashiCorp Vault KV v2 and passes the selected
 credentials to the Terraform provider through `VSPHERE_*` environment
 variables. With no explicit selector, flat legacy credentials take precedence
 when present, matching dib7; otherwise a single `vsphere_projects` entry
 is selected automatically. HashiCorp Vault mirrors `vsphere.yml` from
-[dib7's vault directory](vault-sync.md).
+[dib7's Ansible Vault directory](vault-sync.md).
 The vCenter password is not placed in tfvars or Terraform state.
 
 dib7 imports the OVA into a content library item named after the image,
@@ -15,7 +15,12 @@ template, which Terraform looks up and clones. See the [vSphere provider
 documentation](https://registry.terraform.io/providers/vmware/vsphere/latest/docs)
 for supported inventory resources and launch settings.
 
-## Vault setup
+The deployment identity needs permission to deploy the source template,
+create the VM in the destination folder, assign it to the resource pool,
+and allocate space on the datastore.
+[vSphere CloneVM_Task privileges](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.VirtualMachine.html#clone).
+
+## HashiCorp Vault setup
 
 The Ansible Vault entries contain `vcenter_hostname`, `vcenter_username`,
 `vcenter_password`, optional `datacenter`, and optional `validate_certs`.
@@ -23,12 +28,12 @@ Terraform selects one entry automatically when only one vCenter is configured.
 For multiple entries, choose an Ansible key or hostname with
 `--target-vcenter`.
 
-The runner also passes the selected entry's key and datacenter to Terraform as
-`TF_VAR_target_vcenter_key` and `TF_VAR_datacenter` (the datacenter defaults to
-`Datacenter`). The plan fails if the catalog scope's `vcenter` value differs
-from the selected key, so a catalog entry for one vCenter cannot be cloned
-through credentials for another. An entry in flat legacy form has the key
-`legacy`.
+The runner passes the selected HashiCorp Vault entry's key to fresh plans as
+the final `-var=target_vcenter_key=...` argument. The plan fails if the catalog
+scope's `vcenter` value is missing or differs from the selected key. The runner
+also checks the recorded scope before applying a saved plan. A flat legacy
+entry has the key `legacy`. The selected entry supplies a datacenter default
+through `TF_VAR_datacenter` (`Datacenter` when omitted).
 
 Create a read-only policy for the Terraform runner:
 
@@ -98,6 +103,7 @@ The optional SSH key uses cloud-init's VMware GuestInfo datasource; the guest
 image must have that datasource enabled and VMware Tools installed. The key is
 installed for the guest image's default user, whose login name is recorded in
 the catalog.
+[cloud-init VMware GuestInfo SSH keys](https://docs.cloud-init.io/en/latest/reference/datasources/vmware.html#providing-public-ssh-keys).
 
 Initialize and plan from the repository root:
 
