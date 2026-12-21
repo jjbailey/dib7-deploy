@@ -93,7 +93,7 @@ variable "instance_name" {
 variable "vm_size" {
   description = "Azure VM size available in the image location; it must support Hyper-V Gen2 for UEFI images."
   type        = string
-  default     = "Standard_B2als_v2"
+  default     = "Standard_B2ls_v2"
 }
 
 variable "zone" {

@@ -114,7 +114,7 @@ Create a local launch settings file such as
 
 ```hcl
 instance_name             = "ubuntu26041-test"
-vm_size                   = "Standard_B2als_v2"
+vm_size                   = "Standard_B2ls_v2"
 subnet_id                 = "/subscriptions/<subscription-id>/resourceGroups/rg-wus2/providers/Microsoft.Network/virtualNetworks/vnet-wus2/subnets/default"
 network_security_group_id = "/subscriptions/<subscription-id>/resourceGroups/rg-wus2/providers/Microsoft.Network/networkSecurityGroups/nsg-wus2"
 assign_public_ip          = true
@@ -133,8 +133,8 @@ subscription in the image's location and supports Hyper-V Gen2:
 
 ```bash
 az vm list-skus --subscription "$AZURE_CATALOG_PROJECT" --location westus2 \
-  --resource-type virtualMachines --size Standard_B2als_v2 --all \
-  --query "[?name=='Standard_B2als_v2'].{
+  --resource-type virtualMachines --size Standard_B2ls_v2 --all \
+  --query "[?name=='Standard_B2ls_v2'].{
     Name:name, Generations:capabilities[?name=='HyperVGenerations'].value,
     Restrictions:restrictions, Zones:locationInfo[].zones[]
   }" \
@@ -147,6 +147,21 @@ identity running this lookup needs `Microsoft.Compute/skus/read` at
 subscription scope.
 [Azure SKU availability](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-sku-not-available)
 and [Azure Compute permissions](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute#microsoftcompute).
+
+A size can be offered and still fail with `OperationNotAllowed ... exceeding
+approved <family> Cores quota` when the subscription's vCPU quota for that
+size's family is 0 in the location. Check the family's limit before deploying:
+
+```bash
+az vm list-usage --subscription "$AZURE_CATALOG_PROJECT" --location westus2 \
+  --query "[?contains(name.value, 'Bsv2')].{Family:localName, Used:currentValue, Limit:limit}" \
+  --output table
+```
+
+The default `Standard_B2ls_v2` is in the `standardBsv2Family`. The AMD
+`Standard_B2als_v2` (`standardBasv2Family`) has the same vCPU and memory, but
+some subscriptions have a quota of 0 for it. Use it only after a quota
+increase.
 
 Initialize and plan from the repository root:
 
