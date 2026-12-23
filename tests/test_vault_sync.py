@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -82,6 +84,22 @@ class VaultWriteTests(unittest.TestCase):
         self.assertIn("permission denied", str(raised.exception))
         self.assertIn("exit status 2", str(raised.exception))
         self.assertNotIn("sample-secret", str(raised.exception))
+
+    def test_write_uses_the_shared_vault_environment(self) -> None:
+        args = SimpleNamespace(source_file="source.yml", kv_mount="secret",
+                               secret_path="dib7-deploy/aws", vault_bin="vault", dry_run=False)
+        document = {"aws_projects": {"123456789012": {"aws_secret_access_key": "sample-secret"}}}
+        environment = {"VAULT_CACERT": "/local-ca.crt"}
+        with (
+            patch.object(sync_helper.Path, "is_file", return_value=True),
+            patch.object(sync_helper, "_read_ansible_vault", return_value=document),
+            patch.object(sync_helper.shutil, "which", return_value="/usr/bin/vault"),
+            patch.object(sync_helper, "vault_environment", return_value=environment),
+            patch.object(sync_helper.subprocess, "run") as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            sync_helper._sync("aws", args)
+        self.assertIs(run.call_args.kwargs["env"], environment)
 
 if __name__ == "__main__":
     unittest.main()

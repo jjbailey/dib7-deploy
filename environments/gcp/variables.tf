@@ -142,6 +142,19 @@ variable "network_tags" {
   default     = []
 }
 
+variable "ssh_source_ranges" {
+  description = "IPv4 CIDR ranges allowed to reach SSH (tcp/22). Terraform creates firewall rules for this instance only: one allows SSH from these ranges and one denies all other ingress, overriding broad project rules such as default-allow-ssh."
+  type        = list(string)
+  nullable    = false
+
+  validation {
+    condition = length(var.ssh_source_ranges) > 0 && alltrue([
+      for cidr in var.ssh_source_ranges : can(regex("^[0-9.]+/[0-9]+$", cidr)) && can(cidrhost(cidr, 0)) && !endswith(cidr, "/0")
+    ])
+    error_message = "ssh_source_ranges must list at least one IPv4 CIDR, such as 203.0.113.0/24, and may not admit the whole internet (/0)."
+  }
+}
+
 variable "ssh_public_key" {
   description = "Optional OpenSSH public key. The catalog SSH username is used in the instance ssh-keys metadata entry."
   type        = string

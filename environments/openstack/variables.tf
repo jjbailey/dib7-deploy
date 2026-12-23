@@ -108,10 +108,23 @@ variable "key_pair" {
   nullable    = true
 }
 
-variable "security_groups" {
-  description = "Existing OpenStack security group names to attach to the server."
+variable "ssh_source_ranges" {
+  description = "IPv4 CIDR ranges allowed to reach SSH (tcp/22). Terraform creates a security group for this server that admits only these."
   type        = list(string)
-  default     = ["default"]
+  nullable    = false
+
+  validation {
+    condition = length(var.ssh_source_ranges) > 0 && alltrue([
+      for cidr in var.ssh_source_ranges : can(regex("^[0-9.]+/[0-9]+$", cidr)) && can(cidrhost(cidr, 0)) && !endswith(cidr, "/0")
+    ])
+    error_message = "ssh_source_ranges must list at least one IPv4 CIDR, such as 203.0.113.0/24, and may not admit the whole internet (/0)."
+  }
+}
+
+variable "security_groups" {
+  description = "Additional existing OpenStack security group names to attach to the server, after the one Terraform creates from ssh_source_ranges. Many clouds' default group admits all ingress."
+  type        = list(string)
+  default     = []
 }
 
 variable "availability_zone" {

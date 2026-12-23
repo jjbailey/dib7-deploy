@@ -92,18 +92,23 @@ def terraform_args_or_error(
         )
     return terraform_args
 
-def read_secret(mount: str, path: str) -> dict[str, Any]:
-    """Read an object from a Vault KV v2 mount without printing its contents."""
-    vault_environment = os.environ.copy()
-    vault_address = urlparse(vault_environment.get("VAULT_ADDR", ""))
+def vault_environment() -> dict[str, str]:
+    """Return the Vault CLI environment, trusting the dib7 local CA for a local HTTPS Vault."""
+    environment = os.environ.copy()
+    vault_address = urlparse(environment.get("VAULT_ADDR", ""))
     local_vault = (
         vault_address.scheme == "https"
         and vault_address.hostname in {"localhost", "127.0.0.1"}
     )
-    if local_vault and not vault_environment.get("VAULT_CACERT"):
+    if local_vault and not environment.get("VAULT_CACERT"):
         local_ca = Path.home() / ".config" / "vault" / "dib7-local-vault-ca.crt"
         if local_ca.is_file():
-            vault_environment["VAULT_CACERT"] = str(local_ca)
+            environment["VAULT_CACERT"] = str(local_ca)
+    return environment
+
+def read_secret(mount: str, path: str) -> dict[str, Any]:
+    """Read an object from a Vault KV v2 mount without printing its contents."""
+    environment = vault_environment()
 
     command = ["vault", "kv", "get", "-format=json", f"-mount={mount}", path]
     try:
@@ -112,7 +117,7 @@ def read_secret(mount: str, path: str) -> dict[str, Any]:
             check=True,
             capture_output=True,
             encoding="utf-8",
-            env=vault_environment,
+            env=environment,
         )
     except FileNotFoundError as exc:
         raise VaultError("vault CLI was not found on PATH") from exc

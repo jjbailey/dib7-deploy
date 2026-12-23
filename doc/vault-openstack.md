@@ -87,7 +87,11 @@ network_name  = "REPLACE_WITH_NETWORK"
 # to the OpenStack user selected from Vault.
 # key_pair = "ubuntu"
 
-security_groups = ["default"]
+# Required: IPv4 ranges allowed to reach SSH. A /0 range is rejected.
+ssh_source_ranges = ["203.0.113.0/24"]
+
+# Optional: more existing groups to attach.
+# security_groups = []
 ```
 
 Other optional settings are `availability_zone` (default: scheduler's choice)
@@ -97,7 +101,16 @@ Set exactly one of `network_name` and `network_id`. The flavor and network
 must exist in the selected project and region. The key pair defaults to the
 catalog SSH username; set `key_pair` explicitly to use a differently named
 existing Nova key pair. Nova associates key pairs with the authenticated
-user. `security_groups` defaults to `default`.
+user.
+
+Terraform creates a security group for the server, named
+`<instance_name>-ssh-<hash>`, that admits only SSH (`tcp/22`) from
+`ssh_source_ranges`, and attaches it before the server boots. Neutron gives a
+new group its default allow-all egress rules. `security_groups` lists more
+existing groups to attach and defaults to none. Do not add `default` unless
+you have checked its rules: on many clouds it admits all ingress, and images
+that allow SSH password logins are compromised within hours on an address
+the whole internet can reach.
 [Nova key pairs](https://docs.openstack.org/api-ref/compute/#keypairs-keypairs).
 
 Initialize and plan from the repository root:

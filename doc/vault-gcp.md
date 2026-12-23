@@ -65,6 +65,9 @@ machine_type     = "e2-medium"
 network          = "default"
 assign_public_ip = true
 
+# Required: IPv4 ranges allowed to reach SSH. A /0 range is rejected.
+ssh_source_ranges = ["203.0.113.0/24"]
+
 # Optional override; defaults to gcp_project from the selected Ansible Vault entry.
 # project_id = "another-deployment-project"
 
@@ -101,8 +104,16 @@ python3 bin/terraform-gcp.py --target-project "${GCP_TARGET_PROJECT}" plan \
 ```
 
 Use `python3 bin/terraform-gcp.py apply` with the same variable files to
-launch. `assign_public_ip` allocates an external address; VPC firewall rules
-must still allow SSH from an appropriate source range. If you provide
+launch. `assign_public_ip` allocates an external address. Terraform creates
+two VPC firewall rules that target only this instance, through a network tag
+named `dib7-<hash>`, before it creates the instance: one allows SSH
+(`tcp/22`) from `ssh_source_ranges` at priority 900, and one denies all other
+ingress at priority 1000. The deny rule overrides the default VPC's
+`default-allow-ssh`, `default-allow-rdp` and `default-allow-internal` rules,
+which allow traffic at priority 65534. To admit more traffic to the instance, add a
+rule with a priority below 1000 and a tag listed in `network_tags`. Images
+that allow SSH password logins are compromised within hours on an address
+the whole internet can reach. If you provide
 `ssh_public_key`, Terraform combines it with `image_ssh_username` from the
 catalog and writes it to instance metadata. When OS Login is enabled,
 the guest ignores both instance and project metadata SSH keys. Leave

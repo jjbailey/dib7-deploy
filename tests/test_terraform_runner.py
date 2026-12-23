@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -21,9 +22,31 @@ from terraform_runner import (
     normalize_terraform_args,
     protect_target,
     terraform_args_or_error,
+    vault_environment,
 )
 
 class TerraformRunnerTests(unittest.TestCase):
+    def test_vault_environment_trusts_local_ca_only_for_local_https(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            ca = Path(home) / ".config" / "vault" / "dib7-local-vault-ca.crt"
+            ca.parent.mkdir(parents=True)
+            ca.write_text("ca\n")
+            cases = {
+                "https://127.0.0.1:8200": str(ca),
+                "https://localhost:8200": str(ca),
+                "http://127.0.0.1:8200": None,
+                "https://vault.example.com:8200": None,
+            }
+            for address, expected in cases.items():
+                with self.subTest(address=address), \
+                        patch.dict(os.environ, {"VAULT_ADDR": address}, clear=True), \
+                        patch.object(Path, "home", return_value=Path(home)):
+                    self.assertEqual(vault_environment().get("VAULT_CACERT"), expected)
+            with patch.dict(os.environ, {"VAULT_ADDR": "https://127.0.0.1:8200",
+                                         "VAULT_CACERT": "/explicit.crt"}, clear=True), \
+                    patch.object(Path, "home", return_value=Path(home)):
+                self.assertEqual(vault_environment()["VAULT_CACERT"], "/explicit.crt")
+
     def test_workspace_management_does_not_fetch_provider_credentials(self) -> None:
         self.assertIn("workspace", NO_CREDENTIAL_COMMANDS)
 

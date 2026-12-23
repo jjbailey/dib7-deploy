@@ -6,12 +6,63 @@ resource "terraform_data" "image_revision" {
   }
 }
 
+data "google_compute_subnetwork" "selected" {
+  count     = var.network == null && var.subnetwork != null ? 1 : 0
+  project   = var.project_id
+  region    = local.region
+  self_link = startswith(var.subnetwork, "https://") ? var.subnetwork : null
+  name      = startswith(var.subnetwork, "https://") ? null : var.subnetwork
+}
+
+# Images can allow SSH password logins, and the default VPC's default-allow-ssh
+# admits the whole internet. These two rules target only this instance's tag:
+# SSH from ssh_source_ranges is allowed at priority 900, and all other ingress
+# is denied at priority 1000, ahead of the default rules at 65534. A rule that
+# should admit more traffic to this instance needs a priority below 1000.
+resource "google_compute_firewall" "allow_ssh" {
+  name          = "${local.firewall_id}-allow-ssh"
+  project       = var.project_id
+  network       = local.firewall_network
+  description   = "dib7-deploy: SSH to ${local.effective_instance_name} in ${var.zone} from ssh_source_ranges"
+  direction     = "INGRESS"
+  priority      = 900
+  source_ranges = var.ssh_source_ranges
+  target_tags   = [local.firewall_id]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+
+  lifecycle {
+    precondition {
+      condition     = local.firewall_network != null
+      error_message = "Set network or subnetwork; the firewall rules need the instance's VPC network."
+    }
+  }
+}
+
+resource "google_compute_firewall" "deny_ingress" {
+  name          = "${local.firewall_id}-deny-ingress"
+  project       = var.project_id
+  network       = local.firewall_network
+  description   = "dib7-deploy: deny all other ingress to ${local.effective_instance_name} in ${var.zone}"
+  direction     = "INGRESS"
+  priority      = 1000
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = [local.firewall_id]
+
+  deny {
+    protocol = "all"
+  }
+}
+
 resource "google_compute_instance" "image" {
   name                      = local.effective_instance_name
   project                   = var.project_id
   zone                      = var.zone
   machine_type              = var.machine_type
-  tags                      = var.network_tags
+  tags                      = distinct(concat(var.network_tags, [local.firewall_id]))
   metadata                  = merge(var.metadata, local.ssh_metadata)
   allow_stopping_for_update = var.allow_stopping_for_update
 
@@ -48,6 +99,12 @@ resource "google_compute_instance" "image" {
       scopes = var.service_account_scopes
     }
   }
+
+  # Never boot before the rules that restrict it exist.
+  depends_on = [
+    google_compute_firewall.allow_ssh,
+    google_compute_firewall.deny_ingress,
+  ]
 
   lifecycle {
     replace_triggered_by = [terraform_data.image_revision]

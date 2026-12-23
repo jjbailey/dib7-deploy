@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 from dib7_paths import default_vault_path
+from terraform_runner import vault_environment
 
 DEFAULT_KV_MOUNT = "secret"
 VAULT_WRITE_ERRORS = {
@@ -126,7 +127,7 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
             check=True,
             capture_output=True,
             text=True,
-            env=os.environ.copy(),
+            env=vault_environment(),
         )
     except subprocess.CalledProcessError as exc:
         # The API error body can contain submitted values. Read only the
