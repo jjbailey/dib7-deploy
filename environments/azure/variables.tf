@@ -119,7 +119,7 @@ variable "subnet_id" {
 }
 
 variable "network_security_group_id" {
-  description = "Optional existing network security group to attach to the VM's network interface."
+  description = "Optional existing network security group to attach to the VM's network interface. It and any subnet group alone control exposure: allow TCP port 22 only from your own address ranges, because older DIB7 images accept well-known passwords over SSH."
   type        = string
   default     = null
   nullable    = true

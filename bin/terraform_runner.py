@@ -40,6 +40,8 @@ NO_CREDENTIAL_COMMANDS = frozenset(
     }
 )
 
+VAULT_TIMEOUT_SECONDS = 60
+
 COMMON_CREDENTIAL_ENV = ("VAULT_TOKEN", "VAULT_NAMESPACE")
 
 def terraform_environment(extra_names: tuple[str, ...] = ()) -> dict[str, str]:
@@ -98,7 +100,7 @@ def vault_environment() -> dict[str, str]:
     vault_address = urlparse(environment.get("VAULT_ADDR", ""))
     local_vault = (
         vault_address.scheme == "https"
-        and vault_address.hostname in {"localhost", "127.0.0.1"}
+        and vault_address.hostname in {"localhost", "127.0.0.1", "::1"}
     )
     if local_vault and not environment.get("VAULT_CACERT"):
         local_ca = Path.home() / ".config" / "vault" / "dib7-local-vault-ca.crt"
@@ -118,7 +120,12 @@ def read_secret(mount: str, path: str) -> dict[str, Any]:
             capture_output=True,
             encoding="utf-8",
             env=environment,
+            timeout=VAULT_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        raise VaultError(
+            f"Vault did not answer within {VAULT_TIMEOUT_SECONDS} seconds reading {mount}/{path}"
+        ) from None
     except FileNotFoundError as exc:
         raise VaultError("vault CLI was not found on PATH") from exc
     except subprocess.CalledProcessError as exc:

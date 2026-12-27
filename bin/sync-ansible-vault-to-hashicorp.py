@@ -18,9 +18,10 @@ from typing import Any
 import yaml
 
 from dib7_paths import default_vault_path
-from terraform_runner import vault_environment
+from terraform_runner import VAULT_TIMEOUT_SECONDS, vault_environment
 
 DEFAULT_KV_MOUNT = "secret"
+DECRYPT_TIMEOUT_SECONDS = 300
 VAULT_WRITE_ERRORS = {
     "400": "Vault rejected the request",
     "401": "Vault authentication required",
@@ -55,6 +56,8 @@ def _read_ansible_vault(provider: str, source_file: Path) -> dict[str, Any]:
         command.extend(["--vault-password-file", str(password_path)])
     elif default_password_file.is_file():
         command.extend(["--vault-password-file", str(default_password_file)])
+    # Without a password file ansible-vault prompts, so leave time to type.
+    timeout = DECRYPT_TIMEOUT_SECONDS if "--vault-password-file" in command else None
     command.append(str(source_file))
 
     try:
@@ -63,7 +66,12 @@ def _read_ansible_vault(provider: str, source_file: Path) -> dict[str, Any]:
             check=True,
             stdout=subprocess.PIPE,
             encoding="utf-8",
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired:
+        raise SyncError(
+            f"ansible-vault did not finish reading {source_file} within {timeout} seconds"
+        ) from None
     except subprocess.CalledProcessError as exc:
         raise SyncError(
             f"ansible-vault could not read {source_file} (exit status {exc.returncode})"
@@ -128,7 +136,14 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
             capture_output=True,
             text=True,
             env=vault_environment(),
+            timeout=VAULT_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        # Drop the cause: it carries the command's captured output.
+        raise SyncError(
+            f"Vault did not answer within {VAULT_TIMEOUT_SECONDS} seconds writing {mount}/{path}; "
+            "the write may still have happened"
+        ) from None
     except subprocess.CalledProcessError as exc:
         # The API error body can contain submitted values. Read only the
         # allowlisted HTTP status from the CLI's response header.

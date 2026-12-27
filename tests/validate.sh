@@ -5,7 +5,7 @@
 # Local gate: run before committing. It needs no cloud or Vault access.
 #
 #   - Python unit tests
-#   - bash -n on every shell script
+#   - bash -n on every shell script, and shellcheck when it is installed
 #   - terraform fmt -check on the provider roots
 #   - terraform validate on a scratch copy of each root, initialized with
 #     -backend=false so the real roots and their state are never touched
@@ -21,7 +21,7 @@
 set -u
 
 repo_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." > /dev/null && pwd -P)"
-cd "$repo_dir"
+cd "$repo_dir" || exit 1
 
 python_bin="${PYTHON_BIN:-python3}"
 terraform_bin="${TERRAFORM_BIN:-terraform}"
@@ -47,6 +47,18 @@ while IFS= read -r script ; do
         fail "$script failed bash -n"
     fi
 done < <(git ls-files '*.sh')
+
+echo "== shellcheck =="
+if command -v shellcheck > /dev/null 2>&1 ; then
+    # SC1007 flags "CDPATH= cd", which is deliberate.
+    if git ls-files -z '*.sh' | xargs -0 shellcheck -S warning --exclude=SC1007 ; then
+        echo "  ok   shellcheck"
+    else
+        fail "shellcheck reported warnings"
+    fi
+else
+    echo "  skip shellcheck (not installed)"
+fi
 
 echo "== terraform fmt =="
 if ! command -v "$terraform_bin" > /dev/null 2>&1 ; then

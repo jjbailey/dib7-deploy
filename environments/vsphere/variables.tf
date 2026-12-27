@@ -167,7 +167,7 @@ variable "scsi_type" {
 }
 
 variable "ssh_public_key" {
-  description = "Optional OpenSSH public key passed to cloud-init through VMware GuestInfo metadata."
+  description = "Optional OpenSSH public key passed to cloud-init through VMware GuestInfo metadata. Images built without SSH password login are reachable only on the console when this is unset."
   type        = string
   default     = null
   nullable    = true

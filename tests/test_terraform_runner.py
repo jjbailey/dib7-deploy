@@ -34,6 +34,7 @@ class TerraformRunnerTests(unittest.TestCase):
             cases = {
                 "https://127.0.0.1:8200": str(ca),
                 "https://localhost:8200": str(ca),
+                "https://[::1]:8200": str(ca),
                 "http://127.0.0.1:8200": None,
                 "https://vault.example.com:8200": None,
             }

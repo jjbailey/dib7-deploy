@@ -99,7 +99,7 @@ Run the local gate before committing:
 tests/validate.sh
 ```
 
-It runs the unit tests, `bash -n` on the shell scripts, `terraform fmt -check`,
+It runs the unit tests, `bash -n` and `shellcheck` on the shell scripts, `terraform fmt -check`,
 and `terraform validate` on a scratch copy of each provider root. It needs no
 cloud or Vault access. With Terraform's default installer, each scratch init
 contacts the registry and reuses packages in
