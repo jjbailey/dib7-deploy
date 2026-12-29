@@ -68,11 +68,18 @@ variable "image_scope" {
   default     = {}
 }
 
+# A validation rather than a precondition: Terraform skips preconditions during
+# destroy, where the wrong region would drop a running instance from state.
 variable "target_region" {
   description = "Optional region from the selected Vault project, used to validate catalog scope."
   type        = string
   default     = null
   nullable    = true
+
+  validation {
+    condition     = var.target_region == null || var.image_region == var.target_region
+    error_message = "The selected Vault region does not match the region recorded in the image catalog."
+  }
 }
 
 variable "instance_name" {

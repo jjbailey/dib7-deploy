@@ -43,14 +43,6 @@ resource "openstack_compute_instance_v2" "image" {
       condition     = (local.network_name != null) != (local.network_id != null)
       error_message = "Set exactly one of network_name or network_id in the OpenStack launch settings."
     }
-
-    precondition {
-      condition = (
-        var.target_region == null ||
-        var.image_region == var.target_region
-      )
-      error_message = "The selected Vault region does not match the region recorded in the image catalog."
-    }
   }
 }
 

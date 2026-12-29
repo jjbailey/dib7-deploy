@@ -65,11 +65,21 @@ variable "image_scope" {
   default     = {}
 }
 
+# A validation rather than a precondition: Terraform skips preconditions during
+# destroy, where the wrong vCenter would drop a running VM from state.
 variable "target_vcenter_key" {
   description = "Canonical Ansible Vault vCenter key selected by the runner."
   type        = string
   default     = null
   nullable    = true
+
+  validation {
+    condition = (
+      var.target_vcenter_key == null ||
+      lookup(var.image_scope, "vcenter", null) == var.target_vcenter_key
+    )
+    error_message = "The selected HashiCorp Vault vCenter does not match the vCenter recorded in the image catalog scope."
+  }
 }
 
 variable "destroy_without_template" {

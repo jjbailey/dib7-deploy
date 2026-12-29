@@ -72,6 +72,21 @@ class TerraformRunnerTests(unittest.TestCase):
                 *args, "-var=target_region=selected",
             ])
 
+    def test_target_goes_before_positional_arguments(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                protect_target("openstack", ["refresh", "-var-file=a.tfvars"], "r", None),
+                ["refresh", "-var-file=a.tfvars", "-var=target_region=r"],
+            )
+            for options in (["-var-file", "a.tfvars"], ["-config", "dir", "-input=false"], []):
+                with self.subTest(options=options):
+                    self.assertEqual(
+                        protect_target("vsphere", ["import", *options, "a.b", "id"], "vc", None),
+                        ["import", *options, "-var=target_vcenter_key=vc",
+                         "-var=destroy_without_template=false", "a.b", "id"],
+                    )
+            self.assertEqual(protect_target("vsphere", ["state", "list"], "vc", None), ["state", "list"])
+
     def test_saved_plan_target_is_checked_before_terraform_runs(self) -> None:
         args = ["apply", "--", "fixture.tfplan"]
         with patch.dict(os.environ, {}, clear=True):

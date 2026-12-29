@@ -23,7 +23,7 @@ DEFAULT_CATALOG = default_catalog_path()
 LOGICAL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 EPOCH_VERSION_RE = re.compile(r"^[0-9]+$")
 GENERATED_HEADER = "# Generated from the dib7 image catalog. Do not edit by hand."
-TFVARS_LINE_RE = re.compile(r"^([a-z_]+) = (.*)$")
+TFVARS_LINE_RE = re.compile(r"^([a-z_]+) += (.*)$")
 HCL_QUOTED_STRING = r'"(?:[^"\\]|\\.)*"'
 HCL_STRING_PAIR = rf"({HCL_QUOTED_STRING}) = ({HCL_QUOTED_STRING})"
 HCL_STRING_PAIR_RE = re.compile(HCL_STRING_PAIR)
@@ -204,36 +204,43 @@ def _render_tfvars(image: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 def read_generated_tfvars(path: Path) -> dict[str, Any] | None:
-    """Parse a tfvars file written by this module; return None for any other file."""
+    """Parse a tfvars file written by this module; return None for any other file.
+
+    Raise CatalogError for a generated file that was edited beyond recognition,
+    so that callers cannot mistake it for a hand-written one.
+    """
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
         return None
     if not lines or lines[0] != GENERATED_HEADER:
         return None
+    unreadable = CatalogError(f"{path.name} is a generated tfvars file that was edited; regenerate it")
     values: dict[str, Any] = {}
     try:
         for line in lines[1:]:
+            if not line.strip():
+                continue
             match = TFVARS_LINE_RE.match(line)
             if not match:
-                return None
+                raise unreadable
             name, raw = match.groups()
             if name in values:
-                return None
+                raise unreadable
             if raw == "null":
                 values[name] = None
             elif name == "image_scope":
                 if not HCL_SCOPE_RE.fullmatch(raw):
-                    return None
+                    raise unreadable
                 pairs = HCL_STRING_PAIR_RE.findall(raw)
                 scope = {json.loads(key): json.loads(value) for key, value in pairs}
                 if len(scope) != len(pairs):
-                    return None
+                    raise unreadable
                 values[name] = scope
             else:
                 values[name] = json.loads(raw)
     except json.JSONDecodeError:
-        return None
+        raise unreadable from None
     return values
 
 def catalog_drift(provider: str, tfvars: dict[str, Any], images: list[dict[str, Any]]) -> str | None:

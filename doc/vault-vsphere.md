@@ -28,8 +28,9 @@ Terraform selects one entry automatically when only one vCenter is configured.
 For multiple entries, choose an Ansible key or hostname with
 `--target-vcenter`.
 
-The runner passes the selected HashiCorp Vault entry's key to fresh plans as
-the final `-var=target_vcenter_key=...` argument. The plan fails if the catalog
+The runner passes the selected HashiCorp Vault entry's key to `plan`, `apply`,
+`destroy`, `refresh`, and `import` as the final `-var=target_vcenter_key=...`
+option, so those commands need the image's tfvars. The command fails if the catalog
 scope's `vcenter` value is missing or differs from the selected key. The runner
 also checks the recorded scope before applying a saved plan. A flat legacy
 entry has the key `legacy`. The selected entry supplies a datacenter default

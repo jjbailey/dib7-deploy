@@ -94,6 +94,27 @@ class AnsibleVaultValidationTests(unittest.TestCase):
                 sync_helper._read_ansible_vault("aws", Path("source.yml"))
 
 class VaultWriteTests(unittest.TestCase):
+    def dry_run(self, contents: str) -> str:
+        output = io.StringIO()
+        args = SimpleNamespace(source_file="source.yml", kv_mount="secret",
+                               secret_path="dib7-deploy/aws", vault_bin="vault", dry_run=True)
+        with (
+            patch.object(sync_helper.Path, "is_file", return_value=True),
+            patch.object(sync_helper, "_ansible_vault_binary", return_value="ansible-vault"),
+            patch.object(sync_helper.subprocess, "run", return_value=SimpleNamespace(stdout=contents)),
+            contextlib.redirect_stdout(output),
+        ):
+            sync_helper._sync("aws", args)
+        return output.getvalue()
+
+    def test_legacy_file_with_empty_projects_key_counts_one_entry(self) -> None:
+        self.assertIn("1 project entry", self.dry_run("aws_projects:\naws_region: us-east-1\n"))
+
+    def test_dry_run_reports_values_json_cannot_hold(self) -> None:
+        with self.assertRaisesRegex(sync_helper.SyncError, "put quotes around dates") as raised:
+            self.dry_run("aws_projects:\n  lab:\n    rotated: 2026-10-01\n    key: sample-secret\n")
+        self.assertNotIn("sample-secret", str(raised.exception))
+
     def test_stalled_write_is_reported_without_the_secret(self) -> None:
         args = SimpleNamespace(source_file="source.yml", kv_mount="secret",
                                secret_path="dib7-deploy/aws", vault_bin="vault", dry_run=False)

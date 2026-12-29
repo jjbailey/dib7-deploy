@@ -13,7 +13,7 @@ an instance in the corresponding environment.
 
 ## Prerequisites
 
-- HashiCorp Terraform 1.5.0 or later (the provider roots require `>= 1.5.0`).
+- HashiCorp Terraform 1.9.0 or later (the vSphere and OpenStack roots require `>= 1.9.0`).
 - Python 3.10 or later with the dependencies in `requirements.txt` (`boto3`
   for the AWS wrapper, `PyYAML` for the Vault sync script). Create the
   `~/.dib7` environment once, then install the dependencies:

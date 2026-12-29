@@ -41,8 +41,8 @@ OpenStack authentication variables before setting the selected Vault values,
 so another sourced OpenStack environment cannot silently change the target.
 
 When the selected HashiCorp Vault entry sets `region_name`, the runner passes
-it to fresh plans as the final `-var=target_region=...` argument. The plan
-fails if the catalog's `image_region` differs. Before applying a saved plan,
+it to `plan`, `apply`, `destroy`, `refresh`, and `import` as the final
+`-var=target_region=...` option. The command fails if the catalog's `image_region` differs. Before applying a saved plan,
 the runner compares the recorded image region with the selected entry.
 Omit `region_name` from the Ansible Vault source entry to skip this check.
 

@@ -115,8 +115,16 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
     document = _read_ansible_vault(provider, source_file)
     mount = args.kv_mount
     path = args.secret_path
-    entry_count = len(document.get(f"{provider}_projects", {})) or 1
+    entry_count = len(document.get(f"{provider}_projects") or {}) or 1
     entry_kind = "vCenter" if provider == "vsphere" else "project"
+    # Built before the dry-run return, so a dry run finds values JSON cannot hold.
+    try:
+        request = json.dumps({"data": document}, separators=(",", ":"), ensure_ascii=False)
+    except TypeError as exc:
+        raise SyncError(
+            f"{source_file} holds a value that Vault cannot store ({exc}); "
+            "put quotes around dates and similar values"
+        ) from None
     if args.dry_run:
         print(f"Would mirror {provider} Ansible Vault ({entry_count} {entry_kind} entry/entries) to {mount}/{path}")
         return 0
@@ -127,7 +135,6 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
 
     # The Vault CLI reads structured request data from stdin. The decrypted
     # provider document is never placed in argv, a temporary file, or output.
-    request = json.dumps({"data": document}, separators=(",", ":"), ensure_ascii=False)
     try:
         subprocess.run(
             [vault_bin, "write", "-format=json", f"{mount}/data/{path}", "-"],

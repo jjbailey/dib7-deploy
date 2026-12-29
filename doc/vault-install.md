@@ -56,12 +56,19 @@ What to expect:
 **Copy the unseal key and root token to a password manager, then delete that
 file.** Without the unseal key, the data in Vault cannot be recovered.
 
-You can run the playbook again at any time, from the same admin machine and with
-the same options. It changes only what differs, and it unseals Vault after a
-reboot. If the saved file is gone, it asks for the unseal key and root token
-when it needs them. It also works on a server that was set up by hand with the
-steps below, and stops without changes if the server uses another CA, storage
-type or seal type.
+You can run the playbook again at any time, from the same admin machine. It
+changes only what differs, and it unseals Vault after a reboot. If the saved
+file is gone, it asks for the unseal key and root token when it needs them.
+Names already in the certificate are kept; add `-e vault_keep_sans=false` to
+drop the ones you do not list.
+
+It also works on a server that was set up by hand with the steps below. It stops
+and explains why, leaving Vault as it was, if:
+
+- the server uses another CA, or stores its data somewhere other than
+  `/opt/vault/data`
+- `/etc/vault.d/vault.hcl` has settings that the playbook would remove
+- a restart is needed and Vault takes more than one key to unseal
 
 The rest of this guide explains the same installation by hand.
 
