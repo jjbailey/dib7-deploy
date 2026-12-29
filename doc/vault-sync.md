@@ -1,5 +1,9 @@
 # Keep HashiCorp Vault in sync with Ansible Vault
 
+To install a self-hosted Vault server for this workflow, see
+[`vault-install.md`](vault-install.md). This guide covers the client CLI and
+sync process once a Vault server is available.
+
 `dib7` owns the provider settings and credentials in its encrypted files.
 They live in dib7's vault directory: `$DIB7_VAULT_DIR` when set, else
 `$ARTIFACT_ROOT/vaults` (default `/work/dib7/vaults`). If that directory is
@@ -63,12 +67,12 @@ decrypted YAML and streams it to the Vault CLI over stdin. Failed
 writes report the exit status and a fixed HTTP summary when available. Use
 `--dry-run` to decrypt and validate without writing. The Azure vault must
 contain an `azure_projects` mapping; unlike the other providers, it never had
-a legacy flat form. The HashiCorp Vault token used for sync needs `create` and
-`update` access to the five KV v2 data paths. The Terraform providers use
-separate read-only policies. Writing a policy
-only creates it in Vault; attach the sync policy to the identity or auth role
-used for syncing, and attach the provider read policies to the identities or
-auth roles used to run Terraform.
+a legacy flat form. The `dib7-deploy-vault-sync` policy grants one trusted
+operator `create`, `read`, and `update` access to the five KV v2 data paths, so
+the same token can sync credentials and run Terraform. The provider read
+policies are for Terraform identities that must not write secrets. Writing a
+policy only creates it in Vault; attach the intended policy to the identity or
+auth role that will use it.
 
 By default, the exact Ansible mappings are mirrored here:
 
@@ -111,6 +115,45 @@ Create the sync policy with:
 ```bash
 vault policy write dib7-deploy-vault-sync policies/dib7-deploy-vault-sync.hcl
 ```
+
+If a sync fails with `HTTP 403 (permission denied)`, check the token currently
+used by the CLI and its access to the AWS secret path:
+
+```bash
+vault token lookup
+vault token capabilities secret/data/dib7-deploy/aws
+```
+
+The capability check should include `create` and `update`. If it says `deny`,
+the sync policy has not been attached to this token. From an admin session,
+create a short-lived sync token:
+
+```bash
+unset VAULT_TOKEN
+vault login
+vault token create -policy=dib7-deploy-vault-sync -ttl=1h
+```
+
+At the first hidden prompt, enter the initial root token or another admin
+token. Copy the new token from the `vault token create` output, then log in
+with that token and confirm its policy:
+
+```bash
+unset VAULT_TOKEN
+vault login
+vault token lookup
+vault token capabilities secret/data/dib7-deploy/aws
+```
+
+The lookup should list `dib7-deploy-vault-sync` under `policies`, and the
+capability check should include `create` and `update`. Do not share or save
+either token in the repository. If the capability check still says `deny`,
+confirm `VAULT_ADDR` points to the intended server and that the sync policy
+was written there. If the capability check allows the write but syncing still
+returns 403, check `DIB7_VAULT_KV_MOUNT` and
+`DIB7_VAULT_AWS_SECRET_PATH` for overrides that point to a different path.
+For regular use, attach the sync policy to the identity or auth role used for
+syncing instead of using a short-lived token.
 
 The source file remains encrypted in `dib7`. HashiCorp Vault is a runtime
 mirror, not an independent place to edit these provider settings. Vault KV

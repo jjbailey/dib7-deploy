@@ -35,7 +35,7 @@ also checks the recorded scope before applying a saved plan. A flat legacy
 entry has the key `legacy`. The selected entry supplies a datacenter default
 through `TF_VAR_datacenter` (`Datacenter` when omitted).
 
-Create a read-only policy for the Terraform runner:
+From the repository root, create a read-only policy for the Terraform runner:
 
 ```bash
 vault policy write dib7-deploy-vsphere-read policies/dib7-deploy-vsphere-read.hcl
@@ -49,8 +49,29 @@ from the encrypted source with:
 ```
 
 Attach the vSphere read policy to the Vault identity or auth role used by the
-Terraform operator. The identity used to sync credentials needs the separate
-`dib7-deploy-vault-sync` policy; see [`vault-sync.md`](vault-sync.md).
+Terraform operator when that identity should be read-only. For one operator
+who both syncs and runs Terraform, the
+`dib7-deploy-vault-sync` policy grants read/create/update access across all
+five providers. See [`vault-sync.md`](vault-sync.md).
+
+For a one-time test, create a short-lived token from an admin session after
+writing the sync policy:
+
+```bash
+vault token create -policy=dib7-deploy-vault-sync -ttl=1h
+```
+
+Copy the displayed token, then run `unset VAULT_TOKEN` and `vault login` and
+enter the new token at the hidden prompt. Check that it has the expected
+capabilities before running Terraform:
+
+```bash
+vault token capabilities secret/data/dib7-deploy/vsphere
+```
+
+The result should include `create`, `read`, and `update`. This token can run
+both the sync command and Terraform. Use the vSphere read policy alone when the
+Terraform identity must be read-only.
 
 The selected entry's `validate_certs` defaults to `true`. The provider will
 verify the vCenter certificate unless the Ansible Vault entry explicitly sets

@@ -25,6 +25,8 @@ an instance in the corresponding environment.
 
 - The HashiCorp `vault` CLI, configured as described in
   [`doc/vault-sync.md`](doc/vault-sync.md), and `ansible-vault` for syncing.
+  To install a Vault server, by playbook or by hand, see
+  [`doc/vault-install.md`](doc/vault-install.md).
 - A published image catalog from `dib7` and access to its encrypted
   Ansible Vault provider files if you run the sync command. Both default to locations under
   `ARTIFACT_ROOT` (`/work/dib7`). See the
@@ -38,6 +40,7 @@ an instance in the corresponding environment.
 - `environments/` holds one Terraform root per provider: `aws`, `azure`,
   `gcp`, `openstack`, and `vsphere`.
 - `doc/` holds the Vault and state-management guides.
+- `playbooks/` holds the Ansible playbook that installs a Vault server.
 - `policies/` holds the HashiCorp Vault policies for the wrappers and the sync
   command.
 - `inventory/` holds generated or machine-specific deployment data locally.
@@ -99,7 +102,8 @@ Run the local gate before committing:
 tests/validate.sh
 ```
 
-It runs the unit tests, `bash -n` and `shellcheck` on the shell scripts, `terraform fmt -check`,
+It runs the unit tests, `bash -n` and `shellcheck` on the shell scripts, an
+Ansible syntax check when Ansible is installed, `terraform fmt -check`,
 and `terraform validate` on a scratch copy of each provider root. It needs no
 cloud or Vault access. With Terraform's default installer, each scratch init
 contacts the registry and reuses packages in

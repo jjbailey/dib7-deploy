@@ -6,6 +6,7 @@
 #
 #   - Python unit tests
 #   - bash -n on every shell script, and shellcheck when it is installed
+#   - ansible-playbook --syntax-check on the playbooks, when it is installed
 #   - terraform fmt -check on the provider roots
 #   - terraform validate on a scratch copy of each root, initialized with
 #     -backend=false so the real roots and their state are never touched
@@ -58,6 +59,19 @@ if command -v shellcheck > /dev/null 2>&1 ; then
     fi
 else
     echo "  skip shellcheck (not installed)"
+fi
+
+echo "== ansible syntax =="
+if command -v ansible-playbook > /dev/null 2>&1 ; then
+    for playbook in playbooks/*.yml ; do
+        if ansible-playbook -i localhost, --syntax-check "$playbook" > /dev/null ; then
+            echo "  ok   $playbook"
+        else
+            fail "$playbook failed ansible-playbook --syntax-check"
+        fi
+    done
+else
+    echo "  skip ansible syntax (ansible-playbook not installed)"
 fi
 
 echo "== terraform fmt =="
