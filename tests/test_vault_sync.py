@@ -111,9 +111,14 @@ class VaultWriteTests(unittest.TestCase):
         self.assertIn("1 project entry", self.dry_run("aws_projects:\naws_region: us-east-1\n"))
 
     def test_dry_run_reports_values_json_cannot_hold(self) -> None:
-        with self.assertRaisesRegex(sync_helper.SyncError, "put quotes around dates") as raised:
-            self.dry_run("aws_projects:\n  lab:\n    rotated: 2026-10-01\n    key: sample-secret\n")
-        self.assertNotIn("sample-secret", str(raised.exception))
+        for body in (
+            "aws_projects:\n  lab:\n    rotated: 2026-10-01\n    key: sample-secret\n",
+            "aws_projects:\n  lab:\n    limit: .nan\n    key: sample-secret\n",
+        ):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(sync_helper.SyncError, "put quotes around dates") as raised:
+                    self.dry_run(body)
+                self.assertNotIn("sample-secret", str(raised.exception))
 
     def test_stalled_write_is_reported_without_the_secret(self) -> None:
         args = SimpleNamespace(source_file="source.yml", kv_mount="secret",

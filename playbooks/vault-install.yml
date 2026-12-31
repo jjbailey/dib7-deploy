@@ -79,6 +79,14 @@
         fail_msg: This playbook sets up one Ubuntu or Debian server that runs systemd.
         quiet: true
 
+    - name: Check that Vault addresses are DNS names or IPv4 addresses
+      ansible.builtin.assert:
+        that: vault_names | select('search', ':') | list | length == 0
+        fail_msg: >-
+          vault_address and vault_extra_sans support DNS names and IPv4 addresses
+          only (found: {{ vault_names | select('search', ':') | list | join(', ') }}).
+        quiet: true
+
     - name: Check that this is not a dry run
       ansible.builtin.assert:
         that: not ansible_check_mode
@@ -162,7 +170,7 @@
       ansible.builtin.assert:
         that: >-
           vault_old_hcl | trim | length == 0
-          or (vault_old_storage | length == 1 and vault_old_paths == [vault_data_dir])
+          or (vault_old_storage | length == 1 and vault_old_paths == [vault_data_dir | regex_replace('/+$', '')])
         fail_msg: >-
           /etc/vault.d/vault.hcl does not simply keep its data in file storage at
           {{ vault_data_dir }}. Replacing it would start a new, empty Vault, so
@@ -235,7 +243,7 @@
         state: directory
         owner: root
         group: root
-        mode: "0755"
+        mode: "0700"
 
     # ----- Step 3: create the CA on the admin machine -----
 
@@ -635,6 +643,12 @@
         enabled: true
         daemon_reload: true
 
+    - name: Wait for Vault to accept connections
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ vault_port }}"
+        timeout: 30
+
     # Comparing with what Vault serves, not with what this run signed, also
     # finishes an earlier run that stopped before the reload.
     - name: Check whether Vault serves the certificate on disk
@@ -873,3 +887,4 @@
           - "Copy both values to a password manager, then delete the file. Do not commit it to Git."
           - "Log in with: vault login   (paste root_token at the prompt)"
       when: vault_new_install | default(false)
+

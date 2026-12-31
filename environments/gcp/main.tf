@@ -55,6 +55,13 @@ resource "google_compute_firewall" "deny_ingress" {
   deny {
     protocol = "all"
   }
+
+  lifecycle {
+    precondition {
+      condition     = local.firewall_network != null
+      error_message = "Set network or subnetwork; the firewall rules need the instance's VPC network."
+    }
+  }
 }
 
 resource "google_compute_instance" "image" {
@@ -117,6 +124,11 @@ resource "google_compute_instance" "image" {
     precondition {
       condition     = var.ssh_public_key == null || (var.image_ssh_username != null && length(trimspace(var.image_ssh_username)) > 0)
       error_message = "A public key was provided, but the catalog has no image_ssh_username for this image."
+    }
+
+    precondition {
+      condition     = var.ssh_public_key == null || !contains(keys(var.metadata), "ssh-keys")
+      error_message = "Set either ssh_public_key or metadata[\"ssh-keys\"], not both."
     }
   }
 }

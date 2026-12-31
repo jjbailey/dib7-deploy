@@ -150,6 +150,11 @@ variable "ssh_public_key" {
   type        = string
   default     = null
   nullable    = true
+
+  validation {
+    condition     = var.ssh_public_key == null || length(trimspace(var.ssh_public_key)) > 0
+    error_message = "ssh_public_key must be a non-empty OpenSSH public key when set."
+  }
 }
 
 variable "os_disk_size_gb" {

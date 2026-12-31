@@ -122,7 +122,7 @@ variable "ssh_source_ranges" {
 
   validation {
     condition = length(var.ssh_source_ranges) > 0 && alltrue([
-      for cidr in var.ssh_source_ranges : can(regex("^[0-9.]+/[0-9]+$", cidr)) && can(cidrhost(cidr, 0)) && !endswith(cidr, "/0")
+      for cidr in var.ssh_source_ranges : can(regex("^[0-9.]+/[0-9]+$", cidr)) && can(cidrhost(cidr, 0)) && try(tonumber(split("/", cidr)[1]) > 0, false)
     ])
     error_message = "ssh_source_ranges must list at least one IPv4 CIDR, such as 203.0.113.0/24, and may not admit the whole internet (/0)."
   }

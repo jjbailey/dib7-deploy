@@ -119,8 +119,8 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
     entry_kind = "vCenter" if provider == "vsphere" else "project"
     # Built before the dry-run return, so a dry run finds values JSON cannot hold.
     try:
-        request = json.dumps({"data": document}, separators=(",", ":"), ensure_ascii=False)
-    except TypeError as exc:
+        request = json.dumps({"data": document}, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
         raise SyncError(
             f"{source_file} holds a value that Vault cannot store ({exc}); "
             "put quotes around dates and similar values"
