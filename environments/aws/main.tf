@@ -18,6 +18,12 @@ resource "aws_instance" "image" {
     http_tokens   = var.metadata_http_tokens
   }
 
+  # AMIs from VM Import set DeleteOnTermination to false, which would leave the
+  # root volume behind, unattached and billed, after a destroy.
+  root_block_device {
+    delete_on_termination = true
+  }
+
   tags = merge(var.tags, {
     Name = var.instance_name == null ? var.image_logical_name : var.instance_name
   })
