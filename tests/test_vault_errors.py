@@ -45,6 +45,13 @@ class VaultErrorDetailTests(unittest.TestCase):
                         module._read_secret("secret", f"dib7-deploy/{provider}")
                 self.assertIn("permission denied", str(caught.exception))
 
+    def test_stalled_vault_is_reported(self) -> None:
+        def stall(command, **kwargs):
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        with patch.object(terraform_runner.subprocess, "run", side_effect=stall):
+            with self.assertRaisesRegex(terraform_runner.VaultError, "did not answer within"):
+                terraform_runner.read_secret("secret", "dib7-deploy/aws")
+
 class AwsAccountCheckTests(unittest.TestCase):
     def credentials(self, project: dict, target: str | None) -> tuple:
         module = load_runner("aws")

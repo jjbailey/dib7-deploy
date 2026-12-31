@@ -1,5 +1,6 @@
 terraform {
-  required_version = ">= 1.5.0"
+  # 1.9 lets a variable validation refer to other variables.
+  required_version = ">= 1.9.0"
 
   required_providers {
     vsphere = {

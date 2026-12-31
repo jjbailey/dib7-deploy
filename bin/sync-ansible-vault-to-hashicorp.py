@@ -18,8 +18,10 @@ from typing import Any
 import yaml
 
 from dib7_paths import default_vault_path
+from terraform_runner import VAULT_TIMEOUT_SECONDS, vault_environment
 
 DEFAULT_KV_MOUNT = "secret"
+DECRYPT_TIMEOUT_SECONDS = 300
 VAULT_WRITE_ERRORS = {
     "400": "Vault rejected the request",
     "401": "Vault authentication required",
@@ -54,6 +56,8 @@ def _read_ansible_vault(provider: str, source_file: Path) -> dict[str, Any]:
         command.extend(["--vault-password-file", str(password_path)])
     elif default_password_file.is_file():
         command.extend(["--vault-password-file", str(default_password_file)])
+    # Without a password file ansible-vault prompts, so leave time to type.
+    timeout = DECRYPT_TIMEOUT_SECONDS if "--vault-password-file" in command else None
     command.append(str(source_file))
 
     try:
@@ -62,7 +66,12 @@ def _read_ansible_vault(provider: str, source_file: Path) -> dict[str, Any]:
             check=True,
             stdout=subprocess.PIPE,
             encoding="utf-8",
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired:
+        raise SyncError(
+            f"ansible-vault did not finish reading {source_file} within {timeout} seconds"
+        ) from None
     except subprocess.CalledProcessError as exc:
         raise SyncError(
             f"ansible-vault could not read {source_file} (exit status {exc.returncode})"
@@ -106,8 +115,16 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
     document = _read_ansible_vault(provider, source_file)
     mount = args.kv_mount
     path = args.secret_path
-    entry_count = len(document.get(f"{provider}_projects", {})) or 1
+    entry_count = len(document.get(f"{provider}_projects") or {}) or 1
     entry_kind = "vCenter" if provider == "vsphere" else "project"
+    # Built before the dry-run return, so a dry run finds values JSON cannot hold.
+    try:
+        request = json.dumps({"data": document}, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise SyncError(
+            f"{source_file} holds a value that Vault cannot store ({exc}); "
+            "put quotes around dates and similar values"
+        ) from None
     if args.dry_run:
         print(f"Would mirror {provider} Ansible Vault ({entry_count} {entry_kind} entry/entries) to {mount}/{path}")
         return 0
@@ -118,7 +135,6 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
 
     # The Vault CLI reads structured request data from stdin. The decrypted
     # provider document is never placed in argv, a temporary file, or output.
-    request = json.dumps({"data": document}, separators=(",", ":"), ensure_ascii=False)
     try:
         subprocess.run(
             [vault_bin, "write", "-format=json", f"{mount}/data/{path}", "-"],
@@ -126,8 +142,15 @@ def _sync(provider: str, args: argparse.Namespace) -> int:
             check=True,
             capture_output=True,
             text=True,
-            env=os.environ.copy(),
+            env=vault_environment(),
+            timeout=VAULT_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        # Drop the cause: it carries the command's captured output.
+        raise SyncError(
+            f"Vault did not answer within {VAULT_TIMEOUT_SECONDS} seconds writing {mount}/{path}; "
+            "the write may still have happened"
+        ) from None
     except subprocess.CalledProcessError as exc:
         # The API error body can contain submitted values. Read only the
         # allowlisted HTTP status from the CLI's response header.

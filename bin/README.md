@@ -82,9 +82,9 @@ replaces the instance.
 For GCP, Azure, OpenStack, and vSphere, drift or an unreadable catalog stops the
 run, as does a saved plan whose image inputs cannot be read. Published rows
 with ambiguous versions and changes to architecture, boot mode, or SSH username
-also trigger the check. The vSphere wrapper skips catalog freshness checks for
-destroy-only operations so a pruned template does not block teardown. Regenerate the
-tfvars and save a new plan if the saved plan is stale. For AWS these checks
+also trigger the check. Destroy-only operations, including saved destroy plans,
+skip it so an image that was removed from the catalog does not block teardown.
+Regenerate the tfvars and save a new plan if the saved plan is stale. For AWS these checks
 only warn so operators can deploy older AMIs that are still available.
 Set `DIB7_STRICT_CATALOG=1` to stop on catalog check failures or
 `DIB7_STRICT_CATALOG=0` to treat them as warnings.

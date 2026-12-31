@@ -52,9 +52,10 @@ grants no write or delete access. The sync command writes the complete
 `azure_projects` mapping, including each `client_secret`, to
 `secret/dib7-deploy/azure`. Set `DIB7_VAULT_AZURE_SECRET_PATH` or
 `DIB7_VAULT_KV_MOUNT` to use another location.
-Attach this read policy to the Vault identity or auth role used by the
-Terraform operator. The identity used to sync credentials needs the separate
-`dib7-deploy-vault-sync` policy; see [`vault-sync.md`](vault-sync.md).
+Attach this read policy to an identity that should only run Terraform. For
+one operator who also syncs credentials, the
+`dib7-deploy-vault-sync` policy grants read/create/update access across
+all providers; see [`vault-sync.md`](vault-sync.md).
 
 ## Network and SSH key
 

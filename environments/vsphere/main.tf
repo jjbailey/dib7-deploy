@@ -7,16 +7,6 @@ data "vsphere_virtual_machine" "image_template" {
   name          = var.image_artifact_id
   datacenter_id = data.vsphere_datacenter.target.id
   folder        = var.template_folder
-
-  lifecycle {
-    precondition {
-      condition = (
-        var.target_vcenter_key == null ||
-        lookup(var.image_scope, "vcenter", null) == var.target_vcenter_key
-      )
-      error_message = "The selected HashiCorp Vault vCenter does not match the vCenter recorded in the image catalog scope."
-    }
-  }
 }
 
 data "vsphere_resource_pool" "target" {

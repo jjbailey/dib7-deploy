@@ -40,6 +40,8 @@ NO_CREDENTIAL_COMMANDS = frozenset(
     }
 )
 
+VAULT_TIMEOUT_SECONDS = 60
+
 COMMON_CREDENTIAL_ENV = ("VAULT_TOKEN", "VAULT_NAMESPACE")
 
 def terraform_environment(extra_names: tuple[str, ...] = ()) -> dict[str, str]:
@@ -92,18 +94,23 @@ def terraform_args_or_error(
         )
     return terraform_args
 
-def read_secret(mount: str, path: str) -> dict[str, Any]:
-    """Read an object from a Vault KV v2 mount without printing its contents."""
-    vault_environment = os.environ.copy()
-    vault_address = urlparse(vault_environment.get("VAULT_ADDR", ""))
+def vault_environment() -> dict[str, str]:
+    """Return the Vault CLI environment, trusting the dib7 local CA for a local HTTPS Vault."""
+    environment = os.environ.copy()
+    vault_address = urlparse(environment.get("VAULT_ADDR", ""))
     local_vault = (
         vault_address.scheme == "https"
-        and vault_address.hostname in {"localhost", "127.0.0.1"}
+        and vault_address.hostname in {"localhost", "127.0.0.1", "::1"}
     )
-    if local_vault and not vault_environment.get("VAULT_CACERT"):
+    if local_vault and not environment.get("VAULT_CACERT"):
         local_ca = Path.home() / ".config" / "vault" / "dib7-local-vault-ca.crt"
         if local_ca.is_file():
-            vault_environment["VAULT_CACERT"] = str(local_ca)
+            environment["VAULT_CACERT"] = str(local_ca)
+    return environment
+
+def read_secret(mount: str, path: str) -> dict[str, Any]:
+    """Read an object from a Vault KV v2 mount without printing its contents."""
+    environment = vault_environment()
 
     command = ["vault", "kv", "get", "-format=json", f"-mount={mount}", path]
     try:
@@ -112,8 +119,13 @@ def read_secret(mount: str, path: str) -> dict[str, Any]:
             check=True,
             capture_output=True,
             encoding="utf-8",
-            env=vault_environment,
+            env=environment,
+            timeout=VAULT_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        raise VaultError(
+            f"Vault did not answer within {VAULT_TIMEOUT_SECONDS} seconds reading {mount}/{path}"
+        ) from None
     except FileNotFoundError as exc:
         raise VaultError("vault CLI was not found on PATH") from exc
     except subprocess.CalledProcessError as exc:
@@ -135,7 +147,7 @@ def normalize_terraform_args(args: list[str]) -> list[str]:
 
 CATALOG_CHECK_COMMANDS = frozenset({"plan", "apply"})
 CATALOG_COMMAND_VALUE_FLAGS = frozenset({
-    "backup", "generate-config-out", "lock-timeout", "out", "parallelism", "replace",
+    "backup", "config", "generate-config-out", "lock-timeout", "out", "parallelism", "replace",
     "state", "state-out", "target", "var", "var-file",
 })
 # dib7 republishes these providers' images in place, so a stale tfvars file
@@ -181,6 +193,18 @@ def _catalog_arguments(command: str, explicit_args: list[str]) -> tuple[str | No
             var_files.append(value)
     return None, var_files, destroy
 
+def _first_positional_index(args: list[str]) -> int:
+    """Return where the options end in explicit arguments, or len(args) without a positional."""
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("-", "--") or not arg.startswith("-"):
+            return index
+        flag, separator, _ = arg.partition("=")
+        takes_next = flag.lstrip("-") in CATALOG_COMMAND_VALUE_FLAGS and not separator
+        index += 2 if takes_next else 1
+    return len(args)
+
 def _saved_plan_image(terraform_bin: str, root: Path, plan: str) -> tuple[dict[str, Any], bool]:
     """Read the saved image inputs without logging plan data or fetching credentials."""
     environment = terraform_environment()
@@ -203,13 +227,12 @@ def _saved_plan_image(terraform_bin: str, root: Path, plan: str) -> tuple[dict[s
             for field in (*IMAGE_TARGET_FIELDS, *IMAGE_METADATA_FIELDS, "artifact_id", "version")
         }
         destroy_flag = variables.get("destroy_without_template", {}).get("value")
+        actions = [change["change"]["actions"] for change in document.get("resource_changes", [])]
+        # A plan that only deletes deploys no image, whichever provider made it.
         # Terraform stores an unconverted string for a CLI -var assignment.
-        destroy_without_template = (
-            destroy_flag in (True, "true")
-            and all(
-                change["change"]["actions"] in (["delete"], ["no-op"], ["read"])
-                for change in document["resource_changes"]
-            )
+        destroy_only = (
+            (destroy_flag in (True, "true") or ["delete"] in actions)
+            and all(action in (["delete"], ["no-op"], ["read"]) for action in actions)
         )
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError):
         raise CatalogError(f"cannot read catalog image inputs from saved plan {plan!r}") from None
@@ -218,7 +241,7 @@ def _saved_plan_image(terraform_bin: str, root: Path, plan: str) -> tuple[dict[s
         "image_logical_name", "image_artifact_type", "image_artifact_id", "image_version",
     )):
         raise CatalogError(f"cannot identify the catalog image in saved plan {plan!r}")
-    return values, destroy_without_template
+    return values, destroy_only
 
 def report_stale_tfvars(
     provider: str,
@@ -238,12 +261,13 @@ def report_stale_tfvars(
     saved_image = None
     try:
         positional, var_files, destroy = _catalog_arguments(command, args)
-        if provider == "vsphere" and destroy and positional is None:
+        # The image may be gone from the catalog; that must not block teardown.
+        if destroy and positional is None:
             return None
         saved_plan = positional if command == "apply" else None
         if saved_plan is not None:
-            saved_image, destroy_without_template = _saved_plan_image(terraform_bin, root, saved_plan)
-            if provider == "vsphere" and destroy_without_template:
+            saved_image, destroy_only = _saved_plan_image(terraform_bin, root, saved_plan)
+            if destroy_only:
                 return saved_image
             inputs = [(Path(saved_plan).name, saved_image)]
         else:
@@ -290,7 +314,7 @@ def protect_target(
 ) -> list[str]:
     """Bind the selected HashiCorp Vault target to Terraform's actual image inputs."""
     command, *args = terraform_args
-    if command not in {"plan", "apply", "destroy"} or args in (["-help"], ["--help"], ["-h"]):
+    if command not in {"plan", "apply", "destroy", "refresh", "import"} or args in (["-help"], ["--help"], ["-h"]):
         return terraform_args
     try:
         positional, _, destroy = _catalog_arguments(command, args)
@@ -309,14 +333,17 @@ def protect_target(
             raise SystemExit("Error: the selected HashiCorp Vault target does not match the saved plan")
         return terraform_args
 
-    # Terraform takes the last CLI assignment, after environment and file inputs.
     if provider == "openstack":
-        return [*terraform_args, f"-var=target_region={target}"]
-    return [
-        *terraform_args,
-        f"-var=target_vcenter_key={target}",
-        f"-var=destroy_without_template={str(destroy).lower()}",
-    ]
+        target_args = [f"-var=target_region={target}"]
+    else:
+        target_args = [
+            f"-var=target_vcenter_key={target}",
+            f"-var=destroy_without_template={str(destroy).lower()}",
+        ]
+    # Terraform takes the last CLI assignment, after environment and file inputs,
+    # and accepts options only before positional arguments such as import's.
+    end = _first_positional_index(args)
+    return [command, *args[:end], *target_args, *args[end:]]
 
 def run_terraform(
     terraform_bin: str,

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -21,9 +22,32 @@ from terraform_runner import (
     normalize_terraform_args,
     protect_target,
     terraform_args_or_error,
+    vault_environment,
 )
 
 class TerraformRunnerTests(unittest.TestCase):
+    def test_vault_environment_trusts_local_ca_only_for_local_https(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            ca = Path(home) / ".config" / "vault" / "dib7-local-vault-ca.crt"
+            ca.parent.mkdir(parents=True)
+            ca.write_text("ca\n")
+            cases = {
+                "https://127.0.0.1:8200": str(ca),
+                "https://localhost:8200": str(ca),
+                "https://[::1]:8200": str(ca),
+                "http://127.0.0.1:8200": None,
+                "https://vault.example.com:8200": None,
+            }
+            for address, expected in cases.items():
+                with self.subTest(address=address), \
+                        patch.dict(os.environ, {"VAULT_ADDR": address}, clear=True), \
+                        patch.object(Path, "home", return_value=Path(home)):
+                    self.assertEqual(vault_environment().get("VAULT_CACERT"), expected)
+            with patch.dict(os.environ, {"VAULT_ADDR": "https://127.0.0.1:8200",
+                                         "VAULT_CACERT": "/explicit.crt"}, clear=True), \
+                    patch.object(Path, "home", return_value=Path(home)):
+                self.assertEqual(vault_environment()["VAULT_CACERT"], "/explicit.crt")
+
     def test_workspace_management_does_not_fetch_provider_credentials(self) -> None:
         self.assertIn("workspace", NO_CREDENTIAL_COMMANDS)
 
@@ -47,6 +71,21 @@ class TerraformRunnerTests(unittest.TestCase):
             self.assertEqual(protect_target("openstack", args, "selected", None), [
                 *args, "-var=target_region=selected",
             ])
+
+    def test_target_goes_before_positional_arguments(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                protect_target("openstack", ["refresh", "-var-file=a.tfvars"], "r", None),
+                ["refresh", "-var-file=a.tfvars", "-var=target_region=r"],
+            )
+            for options in (["-var-file", "a.tfvars"], ["-config", "dir", "-input=false"], []):
+                with self.subTest(options=options):
+                    self.assertEqual(
+                        protect_target("vsphere", ["import", *options, "a.b", "id"], "vc", None),
+                        ["import", *options, "-var=target_vcenter_key=vc",
+                         "-var=destroy_without_template=false", "a.b", "id"],
+                    )
+            self.assertEqual(protect_target("vsphere", ["state", "list"], "vc", None), ["state", "list"])
 
     def test_saved_plan_target_is_checked_before_terraform_runs(self) -> None:
         args = ["apply", "--", "fixture.tfplan"]

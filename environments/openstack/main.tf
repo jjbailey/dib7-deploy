@@ -1,9 +1,29 @@
+# Images can allow SSH password logins, and many clouds' default security
+# group admits all ingress. This group admits only SSH from ssh_source_ranges;
+# Neutron gives a new group its default allow-all egress rules.
+resource "openstack_networking_secgroup_v2" "ssh" {
+  name        = local.security_group_name
+  description = "dib7-deploy: SSH to ${local.effective_instance_name} from ssh_source_ranges"
+}
+
+resource "openstack_networking_secgroup_rule_v2" "ssh" {
+  for_each          = toset(var.ssh_source_ranges)
+  security_group_id = openstack_networking_secgroup_v2.ssh.id
+  description       = "dib7-deploy: SSH from ${each.value}"
+  direction         = "ingress"
+  ethertype         = "IPv4"
+  protocol          = "tcp"
+  port_range_min    = 22
+  port_range_max    = 22
+  remote_ip_prefix  = each.value
+}
+
 resource "openstack_compute_instance_v2" "image" {
   name              = local.effective_instance_name
   image_id          = var.image_artifact_id
   flavor_name       = var.flavor_name
   key_pair          = local.effective_key_pair
-  security_groups   = var.security_groups
+  security_groups   = distinct(concat([openstack_networking_secgroup_v2.ssh.name], var.security_groups))
   availability_zone = var.availability_zone
   metadata = merge(var.metadata, {
     dib7_image_name    = var.image_logical_name
@@ -15,18 +35,13 @@ resource "openstack_compute_instance_v2" "image" {
     uuid = local.network_id
   }
 
+  # Never boot before the rules that admit SSH exist.
+  depends_on = [openstack_networking_secgroup_rule_v2.ssh]
+
   lifecycle {
     precondition {
       condition     = (local.network_name != null) != (local.network_id != null)
       error_message = "Set exactly one of network_name or network_id in the OpenStack launch settings."
-    }
-
-    precondition {
-      condition = (
-        var.target_region == null ||
-        var.image_region == var.target_region
-      )
-      error_message = "The selected Vault region does not match the region recorded in the image catalog."
     }
   }
 }

@@ -1,0 +1,890 @@
+---
+# playbooks/vault-install.yml
+# vim: set tabstop=2 shiftwidth=2 expandtab:
+
+# Install and configure a single-node HashiCorp Vault server. This automates
+# doc/vault-install.md; read that guide for the reasons behind each step.
+#
+# Vault on another machine, reached over SSH:
+#   ansible-playbook -i vault.example.com, playbooks/vault-install.yml
+#
+# Vault on the machine you are logged in to:
+#   ansible-playbook -i localhost, -c local playbooks/vault-install.yml
+#
+# The comma after the host name is required. Add -K if sudo needs a password.
+# The machine running ansible-playbook is the "admin machine": it keeps the CA
+# private key. Always rerun the playbook from that same machine.
+#
+# It is safe to rerun. A rerun only prompts for what it needs, and it is also a
+# way to unseal Vault after a reboot.
+
+- name: Install HashiCorp Vault
+  hosts: all
+  gather_facts: true
+  become: true
+
+  vars:
+    # Address clients use to reach Vault. Defaults to the inventory host, or
+    # to this machine's main IPv4 address for a localhost install.
+    vault_address: >-
+      {{ ansible_facts['default_ipv4']['address'] | default('127.0.0.1')
+         if (ansible_host | default(inventory_hostname)) in ['localhost', '127.0.0.1']
+         else ansible_host | default(inventory_hostname) }}
+    # More DNS names or IPv4 addresses for the certificate, comma separated.
+    vault_extra_sans: ""
+    vault_port: 8200
+
+    # Overrides for unusual servers; the checks below say when to use them.
+    vault_replace_config: false
+    vault_restart_sealed: false
+    vault_keep_sans: true
+
+    # Files on the admin machine.
+    vault_admin_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.config/vault"
+    vault_pki_dir: "{{ vault_admin_dir }}/pki"
+    vault_ca_cert: "{{ vault_admin_dir }}/dib7-local-vault-ca.crt"
+    vault_ca_key: "{{ vault_pki_dir }}/ca.key"
+    vault_init_file: "{{ vault_admin_dir }}/{{ inventory_hostname }}-init.json"
+
+    # Optional secrets from the environment. Anything missing is prompted for.
+    vault_ca_passphrase: "{{ lookup('ansible.builtin.env', 'VAULT_CA_PASSPHRASE') }}"
+    vault_unseal_key: "{{ lookup('ansible.builtin.env', 'VAULT_UNSEAL_KEY') }}"
+    vault_admin_token: "{{ lookup('ansible.builtin.env', 'VAULT_TOKEN') }}"
+
+    # Files on the Vault server.
+    vault_server_ca: /etc/vault.d/dib7-local-ca/ca.crt
+    vault_tls_dir: /opt/vault/tls
+    vault_data_dir: /opt/vault/data
+
+    # Derived values; no need to change these.
+    vault_api: "https://127.0.0.1:{{ vault_port }}/v1"
+    vault_ipv4_regex: '^[0-9]+(\.[0-9]+){3}$'
+    vault_names: >-
+      {{ (['localhost', '127.0.0.1', vault_address, ansible_facts['hostname'], ansible_facts['fqdn']]
+          + (vault_extra_sans | split(',') | map('trim') | list))
+         | select | unique | list }}
+    vault_sans: >-
+      {{ (vault_names | reject('match', vault_ipv4_regex) | map('regex_replace', '^', 'DNS:') | list)
+         + (vault_names | select('match', vault_ipv4_regex) | map('regex_replace', '^', 'IP:') | list) }}
+
+  tasks:
+    # ----- Checks before anything is changed -----
+
+    - name: Check that this playbook supports the target
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['os_family'] == 'Debian'
+          - ansible_facts['service_mgr'] == 'systemd'
+          - ansible_play_hosts_all | length == 1
+        fail_msg: This playbook sets up one Ubuntu or Debian server that runs systemd.
+        quiet: true
+
+    - name: Check that Vault addresses are DNS names or IPv4 addresses
+      ansible.builtin.assert:
+        that: vault_names | select('search', ':') | list | length == 0
+        fail_msg: >-
+          vault_address and vault_extra_sans support DNS names and IPv4 addresses
+          only (found: {{ vault_names | select('search', ':') | list | join(', ') }}).
+        quiet: true
+
+    - name: Check that this is not a dry run
+      ansible.builtin.assert:
+        that: not ansible_check_mode
+        fail_msg: This playbook does not support --check, because later steps need the results of earlier ones.
+        quiet: true
+
+    - name: Look for the CA files on the admin machine
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ vault_ca_key }}"
+        - "{{ vault_ca_cert }}"
+      register: vault_ca_files
+      delegate_to: localhost
+      become: false
+
+    - name: Check that the CA key and certificate are both present or both absent
+      ansible.builtin.assert:
+        that: vault_ca_files.results[0].stat.exists == vault_ca_files.results[1].stat.exists
+        fail_msg: >-
+          Only one of {{ vault_ca_key }} and {{ vault_ca_cert }} exists on the
+          admin machine. The certificate may belong to another Vault server, so
+          it is left alone. Run this playbook from the machine that has the CA
+          key, or keep this server's files apart with
+          -e vault_admin_dir=$HOME/.config/vault-{{ inventory_hostname }}
+        quiet: true
+
+    - name: Look for a CA certificate on the server
+      ansible.builtin.stat:
+        path: "{{ vault_server_ca }}"
+        checksum_algorithm: sha256
+      register: vault_server_ca_file
+
+    - name: Read the checksum of the CA certificate on the admin machine
+      ansible.builtin.stat:
+        path: "{{ vault_ca_cert }}"
+        checksum_algorithm: sha256
+      register: vault_admin_ca_file
+      delegate_to: localhost
+      become: false
+
+    - name: Check that the server does not already use a different CA
+      ansible.builtin.assert:
+        that: >-
+          not vault_server_ca_file.stat.exists
+          or vault_server_ca_file.stat.checksum == (vault_admin_ca_file.stat.checksum | default(''))
+        fail_msg: >-
+          This server already uses a CA that is not the one in {{ vault_ca_cert }}
+          on the admin machine. Run this playbook from the machine that created
+          that CA. To start over with a new CA, first remove
+          {{ vault_server_ca }} from the server; every client then needs the
+          new CA certificate.
+        quiet: true
+
+    - name: Read the existing Vault configuration
+      ansible.builtin.command:
+        cmd: cat /etc/vault.d/vault.hcl
+      register: vault_old_config
+      changed_when: false
+      failed_when: false
+
+    - name: Drop the comments from the existing configuration
+      ansible.builtin.set_fact:
+        vault_old_hcl: "{{ vault_old_config.stdout | regex_replace('(?m)^\\s*(#|//).*$', '') }}"
+
+    - name: Pick out the settings that decide where the data is
+      ansible.builtin.set_fact:
+        vault_old_storage: >-
+          {{ vault_old_hcl
+             | regex_findall('(?m)^\s*"?(storage|backend|ha_storage|seal)"?\s*[:{]?\s*"([^"]+)"') }}
+        vault_old_paths: >-
+          {{ vault_old_hcl
+             | regex_findall('(?m)^\s*storage\s+"file"\s*\{[^}]*?\bpath\s*=\s*"([^"]+)"')
+             | map('regex_replace', '/+$', '') | list }}
+        vault_old_other: >-
+          {{ vault_old_hcl | regex_findall('(?m)^"?(\w+)')
+             | difference(['ui', 'api_addr', 'storage', 'listener']) }}
+
+    # An empty file is fine; so is one that keeps its data where this playbook does.
+    - name: Check that Vault's data would stay in use
+      ansible.builtin.assert:
+        that: >-
+          vault_old_hcl | trim | length == 0
+          or (vault_old_storage | length == 1 and vault_old_paths == [vault_data_dir | regex_replace('/+$', '')])
+        fail_msg: >-
+          /etc/vault.d/vault.hcl does not simply keep its data in file storage at
+          {{ vault_data_dir }}. Replacing it would start a new, empty Vault, so
+          nothing was changed. If only the path differs, run the playbook again
+          with -e vault_data_dir=/the/path/in/vault.hcl
+        quiet: true
+
+    - name: Check that no other settings would be lost
+      ansible.builtin.assert:
+        that: vault_old_other | length == 0 or vault_replace_config | bool
+        fail_msg: >-
+          /etc/vault.d/vault.hcl has settings that this playbook would remove:
+          {{ vault_old_other | join(', ') }}. Nothing was changed. To replace the
+          file anyway, keeping a backup beside it, add -e vault_replace_config=true
+        quiet: true
+
+    # ----- Step 1: install the package -----
+
+    - name: Install prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - openssl
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install the HashiCorp package signing key
+      ansible.builtin.get_url:
+        url: https://apt.releases.hashicorp.com/gpg
+        dest: /usr/share/keyrings/hashicorp-archive-keyring.asc
+        mode: "0644"
+
+    - name: Add the HashiCorp package repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/hashicorp.list
+        content: >
+          deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.asc]
+          https://apt.releases.hashicorp.com {{ ansible_facts['distribution_release'] }} main
+        owner: root
+        group: root
+        mode: "0644"
+      register: vault_repo
+
+    - name: Refresh the package list
+      ansible.builtin.apt:
+        update_cache: true
+      when: vault_repo is changed # noqa: no-handler
+
+    - name: Install Vault
+      ansible.builtin.apt:
+        name: vault
+        state: present
+
+    # ----- Step 2: directories -----
+
+    - name: Create the Vault data and TLS directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: vault
+        group: vault
+        mode: "0700"
+      loop:
+        - "{{ vault_data_dir }}"
+        - "{{ vault_tls_dir }}"
+
+    - name: Create the CA certificate directory
+      ansible.builtin.file:
+        path: "{{ vault_server_ca | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    # ----- Step 3: create the CA on the admin machine -----
+
+    - name: Create the private directories on the admin machine
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - "{{ vault_admin_dir }}"
+        - "{{ vault_pki_dir }}"
+      delegate_to: localhost
+      become: false
+
+    - name: Create the CA
+      when: not vault_ca_files.results[0].stat.exists
+      delegate_to: localhost
+      become: false
+      block:
+        - name: Ask for a new CA passphrase
+          ansible.builtin.pause:
+            prompt: >-
+              Creating a new CA. Choose a passphrase to protect its private key
+              (at least 4 characters) and save it in your password manager
+            echo: false
+          register: vault_new_passphrase
+          when: not vault_ca_passphrase
+          no_log: true
+
+        - name: Ask for the new CA passphrase again
+          ansible.builtin.pause:
+            prompt: Type the same CA passphrase again
+            echo: false
+          register: vault_new_passphrase_again
+          when: not vault_ca_passphrase
+          no_log: true
+
+        - name: Remember the CA passphrase for this run
+          ansible.builtin.set_fact:
+            vault_passphrase: "{{ vault_ca_passphrase or vault_new_passphrase.user_input }}"
+            vault_passphrase_ok: >-
+              {{ (vault_ca_passphrase or vault_new_passphrase.user_input) | length >= 4
+                 and (vault_ca_passphrase | length > 0
+                      or vault_new_passphrase.user_input == vault_new_passphrase_again.user_input) }}
+          no_log: true
+
+        - name: Check the CA passphrase
+          ansible.builtin.assert:
+            that: vault_passphrase_ok | bool
+            fail_msg: The passphrases differ or are shorter than 4 characters. Run the playbook again.
+            quiet: true
+
+        # Both files are created under temporary names, so an interrupted run
+        # does not leave a key without its certificate. The passphrase goes in on
+        # stdin, because environment values show up in the process list.
+        - name: Create the CA key and certificate
+          ansible.builtin.shell:
+            cmd: |
+              set -euo pipefail
+              umask 077
+              IFS= read -r passphrase
+              printf '%s\n' "$passphrase" | openssl genpkey -aes-256-cbc -algorithm RSA -pkeyopt rsa_keygen_bits:4096 \
+                  -pass stdin -out "$CA_KEY.new"
+              printf '%s\n' "$passphrase" | openssl req -x509 -new -sha256 -key "$CA_KEY.new" -passin stdin \
+                  -days 3650 -out "$CA_CERT.new" -subj "/CN=Local Vault CA" \
+                  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+                  -addext "keyUsage=critical,keyCertSign,cRLSign"
+              mv "$CA_KEY.new" "$CA_KEY"
+              mv "$CA_CERT.new" "$CA_CERT"
+            creates: "{{ vault_ca_key }}"
+            executable: /bin/bash
+            stdin: "{{ vault_passphrase }}"
+          environment:
+            CA_KEY: "{{ vault_ca_key }}"
+            CA_CERT: "{{ vault_ca_cert }}"
+          no_log: true
+
+    - name: Install the CA certificate on the server
+      ansible.builtin.copy:
+        src: "{{ vault_ca_cert }}"
+        dest: "{{ vault_server_ca }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # ----- Steps 4 to 6: server key and certificate -----
+
+    - name: Create the server private key
+      ansible.builtin.command:
+        cmd: >-
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072
+          -out {{ vault_tls_dir }}/tls.key
+        creates: "{{ vault_tls_dir }}/tls.key"
+
+    - name: Protect the server private key
+      ansible.builtin.file:
+        path: "{{ vault_tls_dir }}/tls.key"
+        owner: vault
+        group: vault
+        mode: "0600"
+
+    # Fails if the certificate is missing, from another CA, within 30 days of
+    # expiry, or made for a different private key.
+    - name: Check the current server certificate
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          openssl verify -x509_strict -CAfile {{ vault_server_ca }} tls.crt > /dev/null
+          openssl x509 -in tls.crt -noout -checkend 2592000 > /dev/null
+          test "$(openssl x509 -in tls.crt -noout -pubkey)" = "$(openssl pkey -in tls.key -pubout)"
+        chdir: "{{ vault_tls_dir }}"
+      register: vault_cert_check
+      changed_when: false
+      failed_when: false
+
+    # Only a certificate from this CA counts; the one that comes with the
+    # package does not. An expired certificate still shows which names are used.
+    - name: Read the names in the current server certificate
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          openssl verify -no_check_time -CAfile {{ vault_server_ca }} tls.crt > /dev/null
+          openssl x509 -in tls.crt -noout -ext subjectAltName
+        chdir: "{{ vault_tls_dir }}"
+      register: vault_old_cert
+      changed_when: false
+      failed_when: false
+
+    - name: List the names the certificate needs
+      ansible.builtin.set_fact:
+        vault_old_sans: "{{ vault_old_names }}"
+        vault_all_sans: "{{ vault_sans + (vault_old_names if vault_keep_sans | bool else []) | difference(vault_sans) }}"
+      vars:
+        vault_old_names: >-
+          {{ (vault_old_cert.stdout_lines[1:] if vault_old_cert.rc == 0 else []) | join(',')
+             | replace('IP Address:', 'IP:') | split(',') | map('trim') | select | list }}
+
+    - name: Decide whether the server certificate must be signed
+      ansible.builtin.set_fact:
+        vault_sign_cert: >-
+          {{ vault_cert_check.rc != 0
+             or vault_all_sans | symmetric_difference(vault_old_sans) | length > 0 }}
+
+    - name: Sign the server certificate
+      when: vault_sign_cert | bool
+      vars:
+        vault_csr: "{{ vault_pki_dir }}/{{ inventory_hostname }}.csr"
+        vault_ext: "{{ vault_pki_dir }}/{{ inventory_hostname }}.ext"
+        vault_crt: "{{ vault_pki_dir }}/{{ inventory_hostname }}.crt"
+      block:
+        - name: Create the certificate request on the server
+          ansible.builtin.command:
+            cmd: openssl req -new -key {{ vault_tls_dir }}/tls.key -subj "/CN=Vault Server"
+          register: vault_csr_text
+          changed_when: false
+
+        - name: Copy the certificate request to the admin machine
+          ansible.builtin.copy:
+            content: "{{ vault_csr_text.stdout }}\n"
+            dest: "{{ vault_csr }}"
+            mode: "0600"
+          delegate_to: localhost
+          become: false
+
+        - name: List the names and addresses the certificate is valid for
+          ansible.builtin.copy:
+            content: |
+              [server_cert]
+              basicConstraints=critical,CA:FALSE
+              keyUsage=critical,digitalSignature,keyEncipherment
+              extendedKeyUsage=serverAuth
+              subjectKeyIdentifier=hash
+              authorityKeyIdentifier=keyid
+              subjectAltName={{ vault_all_sans | join(',') }}
+            dest: "{{ vault_ext }}"
+            mode: "0600"
+          delegate_to: localhost
+          become: false
+
+        - name: Ask for the CA passphrase
+          ansible.builtin.pause:
+            prompt: >-
+              The server certificate needs to be signed. Enter the passphrase of
+              the CA key {{ vault_ca_key }}
+            echo: false
+          register: vault_asked_passphrase
+          when: not (vault_passphrase | default(vault_ca_passphrase))
+          no_log: true
+
+        - name: Sign the certificate with the CA key
+          ansible.builtin.command:
+            argv:
+              - openssl
+              - x509
+              - -req
+              - -in
+              - "{{ vault_csr }}"
+              - -CA
+              - "{{ vault_ca_cert }}"
+              - -CAkey
+              - "{{ vault_ca_key }}"
+              - -passin
+              - stdin
+              - -CAserial
+              - "{{ vault_pki_dir }}/ca.srl"
+              - -CAcreateserial
+              - -out
+              - "{{ vault_crt }}"
+              - -days
+              - "825"
+              - -sha256
+              - -extfile
+              - "{{ vault_ext }}"
+              - -extensions
+              - server_cert
+            stdin: >-
+              {{ vault_passphrase | default(vault_ca_passphrase)
+                 or vault_asked_passphrase.user_input }}
+          no_log: true
+          register: vault_signed
+          changed_when: true
+          failed_when: false
+          delegate_to: localhost
+          become: false
+
+        - name: Check that signing worked
+          ansible.builtin.assert:
+            that: vault_signed.rc == 0
+            fail_msg: >-
+              OpenSSL could not sign the certificate. The usual cause is a wrong
+              CA passphrase. OpenSSL said: {{ vault_signed.stderr }}
+            quiet: true
+
+        - name: Install the server certificate
+          ansible.builtin.copy:
+            src: "{{ vault_crt }}"
+            dest: "{{ vault_tls_dir }}/tls.crt"
+            owner: vault
+            group: vault
+            mode: "0644"
+
+    # ----- Steps 2 and 6: configuration and service -----
+
+    - name: Read the service state
+      ansible.builtin.systemd_service:
+        name: vault
+      register: vault_service
+
+    # The same task runs twice: first as a dry run, so that the unseal key can be
+    # requested before a restart seals a working Vault.
+    - name: Check whether the configuration will change
+      ansible.builtin.copy: &vault_config
+        dest: /etc/vault.d/vault.hcl
+        content: |
+          # Managed by playbooks/vault-install.yml
+          ui       = true
+          api_addr = "https://{{ vault_address }}:{{ vault_port }}"
+
+          storage "file" {
+            path = "{{ vault_data_dir }}"
+          }
+
+          listener "tcp" {
+            address       = "0.0.0.0:{{ vault_port }}"
+            tls_cert_file = "{{ vault_tls_dir }}/tls.crt"
+            tls_key_file  = "{{ vault_tls_dir }}/tls.key"
+          }
+        owner: vault
+        group: vault
+        mode: "0644"
+        backup: true
+      check_mode: true
+      register: vault_config_preview
+
+    - name: Look for existing Vault data
+      ansible.builtin.stat:
+        path: "{{ vault_data_dir }}/core/_seal-config"
+      register: vault_existing_data
+
+    - name: Look for saved initialization output on the admin machine
+      ansible.builtin.stat:
+        path: "{{ vault_init_file }}"
+      register: vault_init_saved
+      delegate_to: localhost
+      become: false
+
+    - name: Check that saved keys do not belong to an earlier Vault
+      ansible.builtin.assert:
+        that: vault_existing_data.stat.exists or not vault_init_saved.stat.exists
+        fail_msg: >-
+          {{ vault_init_file }} exists on the admin machine, but this Vault has
+          no data yet. The file holds keys for some earlier Vault. Move it
+          somewhere safe, then run the playbook again.
+        quiet: true
+
+    - name: Read the saved keys
+      ansible.builtin.set_fact:
+        vault_saved: "{{ lookup('ansible.builtin.file', vault_init_file) | from_json }}"
+      when: vault_init_saved.stat.exists
+      no_log: true
+
+    # Only the seal state is read here and nothing secret is sent, so the
+    # certificate, which may be about to change, is not checked.
+    - name: Read the seal state of a running Vault
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/sys/seal-status"
+        validate_certs: false
+        use_proxy: false
+      register: vault_before
+      failed_when: false
+
+    - name: Check that the running Vault uses the expected data directory
+      ansible.builtin.assert:
+        that: vault_existing_data.stat.exists or not (vault_before.json.initialized | default(false))
+        fail_msg: >-
+          A Vault is already running with its data somewhere other than
+          {{ vault_data_dir }}. It was not reconfigured or restarted.
+        quiet: true
+
+    # Vault keeps this record unencrypted. It holds no secrets.
+    - name: Read how many keys unseal the existing Vault
+      ansible.builtin.slurp:
+        src: "{{ vault_data_dir }}/core/_seal-config"
+      register: vault_seal_config
+      when: vault_existing_data.stat.exists
+
+    - name: Note how many keys unseal the existing Vault
+      ansible.builtin.set_fact:
+        vault_threshold: >-
+          {{ ((vault_seal_config.content | b64decode | from_json).Value | b64decode | from_json).secret_threshold
+             if vault_existing_data.stat.exists else 1 }}
+
+    - name: Decide whether Vault must be unsealed
+      ansible.builtin.set_fact:
+        vault_must_unseal: >-
+          {{ vault_existing_data.stat.exists
+             and (vault_config_preview is changed or vault_before.json.sealed | default(true)) }}
+
+    - name: Check that a restart would not leave a working Vault sealed
+      ansible.builtin.assert:
+        that: >-
+          vault_threshold | int == 1
+          or vault_config_preview is not changed
+          or vault_service.status.ActiveState != 'active'
+          or vault_before.json.sealed | default(false)
+          or vault_restart_sealed | bool
+        fail_msg: >-
+          The configuration must change, which restarts Vault, and this Vault
+          needs {{ vault_threshold }} keys to unseal. This playbook can enter only
+          one, so nothing was restarted. When the key holders are ready, add
+          -e vault_restart_sealed=true, run "vault operator unseal" once per key,
+          then run the playbook again.
+        quiet: true
+
+    - name: Ask for the unseal key
+      ansible.builtin.pause:
+        prompt: >-
+          This Vault must be unsealed after it starts. Enter the unseal key that
+          was shown when Vault was initialized
+        echo: false
+      register: vault_asked_key
+      when:
+        - vault_must_unseal | bool
+        - vault_threshold | int == 1
+        - not (vault_unseal_key or vault_saved is defined)
+      no_log: true
+
+    - name: Remember the unseal key for this run
+      ansible.builtin.set_fact:
+        vault_key: >-
+          {{ vault_unseal_key or (vault_saved.unseal_keys_b64[0] if vault_saved is defined
+             else vault_asked_key.user_input) }}
+      when:
+        - vault_must_unseal | bool
+        - vault_threshold | int == 1
+      no_log: true
+
+    - name: Check that there is an unseal key before touching the service
+      ansible.builtin.assert:
+        that: (vault_key | length > 0) | bool
+        fail_msg: >-
+          No unseal key was given, so the service was not restarted. A restart
+          without the key would leave Vault sealed.
+        quiet: true
+      when:
+        - vault_must_unseal | bool
+        - vault_threshold | int == 1
+
+    - name: Write the Vault configuration
+      ansible.builtin.copy: *vault_config
+      register: vault_config_written
+
+    - name: Start Vault and enable it at boot
+      ansible.builtin.systemd_service:
+        name: vault
+        state: "{{ 'restarted' if vault_config_written is changed else 'started' }}"
+        enabled: true
+        daemon_reload: true
+
+    - name: Wait for Vault to accept connections
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ vault_port }}"
+        timeout: 30
+
+    # Comparing with what Vault serves, not with what this run signed, also
+    # finishes an earlier run that stopped before the reload.
+    - name: Check whether Vault serves the certificate on disk
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          openssl s_client -connect 127.0.0.1:{{ vault_port }} < /dev/null 2> /dev/null |
+              openssl x509 -noout -fingerprint -sha256
+          openssl x509 -in {{ vault_tls_dir }}/tls.crt -noout -fingerprint -sha256
+        executable: /bin/bash
+      register: vault_served_cert
+      changed_when: false
+      failed_when: false
+
+    # A reload rereads the certificate files without sealing Vault.
+    - name: Load the new certificate
+      ansible.builtin.systemd_service:
+        name: vault
+        state: reloaded
+      when: vault_served_cert.stdout_lines | length != 2 or vault_served_cert.stdout_lines | unique | length != 1
+
+    # From here on, the certificate is verified against the CA.
+    - name: Wait for Vault to answer
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/sys/seal-status"
+        ca_path: "{{ vault_server_ca }}"
+        use_proxy: false
+      register: vault_status
+      until: vault_status.status == 200
+      retries: 15
+      delay: 2
+
+    # ----- Step 7: initialize and unseal -----
+
+    - name: Initialize Vault
+      when: not vault_status.json.initialized
+      block:
+        - name: Generate the unseal key and root token
+          ansible.builtin.uri:
+            url: "{{ vault_api }}/sys/init"
+            method: PUT
+            body_format: json
+            body:
+              secret_shares: 1
+              secret_threshold: 1
+            ca_path: "{{ vault_server_ca }}"
+            use_proxy: false
+          register: vault_init
+          changed_when: true
+          no_log: true
+
+        # These keys exist nowhere else, so save them before doing anything more.
+        - name: Save the unseal key and root token on the admin machine
+          ansible.builtin.copy:
+            content: "{{ {'unseal_keys_b64': vault_init.json.keys_base64,
+              'root_token': vault_init.json.root_token} | to_nice_json }}\n"
+            dest: "{{ vault_init_file }}"
+            mode: "0600"
+          delegate_to: localhost
+          become: false
+          no_log: true
+
+        - name: Remember the new keys for this run
+          ansible.builtin.set_fact:
+            vault_key: "{{ vault_init.json.keys_base64[0] }}"
+            vault_saved:
+              root_token: "{{ vault_init.json.root_token }}"
+            vault_new_install: true
+          no_log: true
+
+    - name: Unseal Vault
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/sys/unseal"
+        method: PUT
+        body_format: json
+        body:
+          key: "{{ vault_key }}"
+        ca_path: "{{ vault_server_ca }}"
+        use_proxy: false
+        status_code: [200, 400, 500]
+      register: vault_unseal
+      changed_when: vault_unseal.status == 200
+      when:
+        - vault_status.json.sealed or not vault_status.json.initialized
+        - vault_threshold | int == 1
+      no_log: true
+
+    - name: Read the seal state again
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/sys/seal-status"
+        ca_path: "{{ vault_server_ca }}"
+        use_proxy: false
+      register: vault_status
+
+    - name: Check that Vault is unsealed
+      ansible.builtin.assert:
+        that: not vault_status.json.sealed
+        fail_msg: >-
+          Vault is running but still sealed.
+          {{ 'The unseal key was wrong.' if vault_threshold | int == 1
+             else 'It needs ' ~ vault_threshold ~ ' unseal keys, and this playbook can enter only one.' }}
+          Run "vault operator unseal" once per key, then run the playbook again.
+        quiet: true
+
+    # ----- Step 8: prepare Vault for dib7-deploy -----
+
+    # The saved root token may have been revoked while its unseal key is still kept.
+    - name: Try the saved root token
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/auth/token/lookup-self"
+        headers:
+          X-Vault-Token: "{{ vault_saved.root_token }}"
+        ca_path: "{{ vault_server_ca }}"
+        use_proxy: false
+        status_code: [200, 403]
+      register: vault_saved_token
+      when: vault_saved.root_token | default('') | length > 0
+      no_log: true
+
+    - name: Ask for an admin token
+      ansible.builtin.pause:
+        prompt: >-
+          Enter the Vault root token, or another admin token, to set up the
+          secret/ mount and policies
+        echo: false
+      register: vault_asked_token
+      when: not vault_admin_token and vault_saved_token.status | default(0) != 200
+      no_log: true
+
+    # A working token saved for this server wins over VAULT_TOKEN, which may be a token for
+    # some other Vault.
+    - name: Remember the admin token for this run
+      ansible.builtin.set_fact:
+        vault_token: >-
+          {{ vault_saved.root_token if vault_saved_token.status | default(0) == 200
+             else (vault_admin_token or vault_asked_token.user_input) }}
+      no_log: true
+
+    - name: Read the list of secrets engines
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/sys/mounts"
+        headers:
+          X-Vault-Token: "{{ vault_token }}"
+        ca_path: "{{ vault_server_ca }}"
+        use_proxy: false
+        status_code: [200, 400, 403]
+      register: vault_mounts
+      no_log: true
+
+    - name: Check that the admin token works
+      ansible.builtin.assert:
+        that: vault_mounts.status == 200
+        fail_msg: >-
+          Vault is installed and unsealed, but it refused the admin token. Run
+          the playbook again with a root or admin token for this server.
+        quiet: true
+
+    - name: Enable the KV version 2 secrets engine at secret/
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/sys/mounts/secret"
+        method: POST
+        headers:
+          X-Vault-Token: "{{ vault_token }}"
+        body_format: json
+        body:
+          type: kv
+          options:
+            version: "2"
+        ca_path: "{{ vault_server_ca }}"
+        use_proxy: false
+        status_code: [200, 204]
+      changed_when: true
+      when: "'secret/' not in vault_mounts.json.data"
+      no_log: true
+
+    - name: Check that an existing secret/ mount is KV version 2
+      ansible.builtin.assert:
+        that:
+          - vault_mounts.json.data['secret/'].type == 'kv'
+          - (vault_mounts.json.data['secret/'].options or {}).version | default('1') == '2'
+        fail_msg: >-
+          secret/ exists but is not a KV version 2 mount. It may hold data, so
+          it was left alone. See step 8 of doc/vault-install.md.
+        quiet: true
+      when: "'secret/' in vault_mounts.json.data"
+
+    - name: Read the current policies
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/sys/policies/acl/{{ item | basename | splitext | first }}"
+        headers:
+          X-Vault-Token: "{{ vault_token }}"
+        ca_path: "{{ vault_server_ca }}"
+        use_proxy: false
+        status_code: [200, 404]
+      loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/../policies/*.hcl') | sort }}"
+      register: vault_policies
+      no_log: true
+
+    - name: Write the policies
+      ansible.builtin.uri:
+        url: "{{ vault_api }}/sys/policies/acl/{{ item.item | basename | splitext | first }}"
+        method: PUT
+        headers:
+          X-Vault-Token: "{{ vault_token }}"
+        body_format: json
+        body:
+          policy: "{{ lookup('ansible.builtin.file', item.item) }}"
+        ca_path: "{{ vault_server_ca }}"
+        use_proxy: false
+        status_code: [200, 204]
+      loop: "{{ vault_policies.results }}"
+      changed_when: true
+      when: >-
+        item.status == 404
+        or item.json.data.policy | trim != lookup('ansible.builtin.file', item.item) | trim
+      no_log: true
+
+    # ----- What to do next -----
+
+    - name: Show how to use Vault
+      ansible.builtin.debug:
+        msg:
+          - "Vault is installed, running and unsealed."
+          - "Set these on the admin machine:"
+          - "  export VAULT_ADDR=https://{{ vault_address }}:{{ vault_port }}"
+          - "  export VAULT_CACERT={{ vault_ca_cert }}"
+          - "Then try: vault status"
+          - "On other clients, copy that CA certificate file (never ca.key) and set the same two variables."
+          - "Vault seals itself whenever it restarts. Run 'vault operator unseal' or this playbook to unseal it."
+
+    - name: Show where the new keys are
+      ansible.builtin.debug:
+        msg:
+          - "IMPORTANT: the unseal key and root token are in {{ vault_init_file }} on the admin machine."
+          - "Without the unseal key, the data in Vault cannot be recovered. There is no reset."
+          - "Copy both values to a password manager, then delete the file. Do not commit it to Git."
+          - "Log in with: vault login   (paste root_token at the prompt)"
+      when: vault_new_install | default(false)
+

@@ -89,7 +89,7 @@ variable "subnet_id" {
 }
 
 variable "vpc_security_group_ids" {
-  description = "VPC security groups to attach to the instance."
+  description = "VPC security groups to attach to the instance. They alone control exposure: allow TCP port 22 only from your own address ranges, because older DIB7 images accept well-known passwords over SSH."
   type        = list(string)
   default     = null
   nullable    = true

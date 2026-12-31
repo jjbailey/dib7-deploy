@@ -138,6 +138,48 @@ class CatalogDriftTests(unittest.TestCase):
                     "vsphere", self.root, ["apply", "fixture.tfplan"], self.root / "missing.json"
                 )
 
+    def test_teardown_ignores_missing_catalog_for_every_provider(self) -> None:
+        values = catalog_tfvars.read_generated_tfvars(self.tfvars)
+        assert values is not None
+        missing = self.root / "missing.json"
+        document = {"variables": {key: {"value": value} for key, value in values.items()}}
+        with patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "1"}), patch.object(
+            terraform_runner.subprocess, "run"
+        ) as show:
+            for provider in ("aws", "azure", "gcp", "openstack", "vsphere"):
+                for args in (["plan", "-destroy"], ["apply", "-destroy"]):
+                    with self.subTest(provider=provider, args=args):
+                        terraform_runner.report_stale_tfvars(
+                            provider, self.root, [*args, "-var-file=image.tfvars"], missing)
+                for actions, allowed in (
+                    ([["delete"], ["no-op"]], True), ([["delete", "create"]], False), ([["no-op"]], False),
+                ):
+                    document["resource_changes"] = [{"change": {"actions": a}} for a in actions]
+                    show.return_value = SimpleNamespace(stdout=json.dumps(document))
+                    with self.subTest(provider=provider, actions=actions):
+                        context = (contextlib.nullcontext() if allowed
+                                   else self.assertRaisesRegex(SystemExit, "cannot read catalog"))
+                        with context:
+                            terraform_runner.report_stale_tfvars(
+                                provider, self.root, ["apply", "saved.tfplan"], missing)
+
+    def test_formatted_tfvars_are_still_checked(self) -> None:
+        lines = self.tfvars.read_text(encoding="utf-8").splitlines()
+        formatted = [lines[0]] + [
+            f"{name:<20} = {value}" for name, value in (line.split(" = ", 1) for line in lines[1:])
+        ]
+        self.tfvars.write_text("\n".join(formatted) + "\n", encoding="utf-8")
+        self.assertIn("1790514002", self.warnings([image(version="1790514002")]))
+        self.assertEqual(self.warnings([image()]), "")
+
+    def test_edited_generated_tfvars_stop_strict_mode(self) -> None:
+        with self.tfvars.open("a", encoding="utf-8") as stream:
+            stream.write("something else\n")
+        self.assertIn("regenerate it", self.warnings([image()]))
+        with patch.dict(os.environ, {"DIB7_STRICT_CATALOG": "1"}):
+            with self.assertRaisesRegex(SystemExit, "regenerate it"):
+                self.warnings([image()])
+
     def test_removed_entry_warns(self) -> None:
         output = self.warnings([image(region="other-region")])
         self.assertIn("no published catalog entry", output)

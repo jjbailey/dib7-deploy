@@ -119,7 +119,7 @@ variable "subnet_id" {
 }
 
 variable "network_security_group_id" {
-  description = "Optional existing network security group to attach to the VM's network interface."
+  description = "Optional existing network security group to attach to the VM's network interface. It and any subnet group alone control exposure: allow TCP port 22 only from your own address ranges, because older DIB7 images accept well-known passwords over SSH."
   type        = string
   default     = null
   nullable    = true
@@ -150,6 +150,11 @@ variable "ssh_public_key" {
   type        = string
   default     = null
   nullable    = true
+
+  validation {
+    condition     = var.ssh_public_key == null || length(trimspace(var.ssh_public_key)) > 0
+    error_message = "ssh_public_key must be a non-empty OpenSSH public key when set."
+  }
 }
 
 variable "os_disk_size_gb" {
